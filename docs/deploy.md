@@ -88,8 +88,13 @@ zig build -Doptimize=ReleaseSafe
 Or cross-compile on the hub for an Apple Silicon Mac:
 
 ```sh
-zig build -Doptimize=ReleaseSafe -Dtarget=aarch64-macos
+zig build -j2 -Doptimize=ReleaseSafe -Dtarget=aarch64-macos
 ```
+
+Keep `-j2` (or `-j1`): on the hub's 2 cores, Zig 0.17.1's default job count stalled the
+cross-build for more than 2 minutes with no output, while `-j2` finished in about 30 s and `-j1`
+in about 48 s from a cold cache. The build produces all four executables; only `netaudio` is
+needed on the Mac.
 
 Then copy `zig-out/bin/netaudio` to the iMac. The sender reads raw s16le, 48000 Hz, stereo from
 stdin and sends to the hub's UDP port 47990 (use the hub's numeric LAN address, `HUB_IP`).
