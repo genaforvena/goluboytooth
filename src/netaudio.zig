@@ -20,7 +20,7 @@ pub const sample_rate = 48000;
 pub const channels = 2;
 /// Seconds of audio the ring holds by default.
 pub const buffer_s = 5;
-/// Bounded datagram size: header (8) + at most this many payload bytes (20 ms of audio).
+/// Bounded datagram size: header (8) + at most this many payload bytes (10 ms of audio).
 pub const max_payload = 480 * channels * 2;
 pub const header_len = 8;
 pub const max_datagram = header_len + max_payload;
@@ -732,7 +732,9 @@ pub const UdpServer = struct {
     }
 
     pub fn serve(s: *UdpServer, bridge: *Bridge) !void {
-        var wire: [max_datagram]u8 = undefined;
+        // One byte more than a valid datagram so a truncated oversize datagram is visible as
+        // both the trunc flag and a length above max_datagram; never accepted as a valid one.
+        var wire: [max_datagram + 1]u8 = undefined;
         var chunk: [sample_rate * channels * 2 / 50]u8 = undefined; // 20 ms
         while (true) {
             while (true) {
@@ -740,6 +742,10 @@ pub const UdpServer = struct {
                     error.Timeout => break,
                     else => return err,
                 };
+                if (msg.flags.trunc or msg.data.len > max_datagram) {
+                    bridge.stats.ignored += 1;
+                    continue;
+                }
                 bridge.receiveDatagram(msg.data);
             }
             if (s.speaker_up(s.link_ctx)) {
@@ -763,17 +769,26 @@ pub const LinkStatus = struct {
     io: Io,
     path: []const u8,
     text: [64]u8 = undefined,
+    /// The connect loop rewrites the file on every pass (at most 7 s while connected); an older
+    /// file means the loop died or hung, so audio must buffer instead of draining into a dead link.
+    max_age_s: i64 = 30,
 
-    /// Called by the UDP server for every chunk. Missing or unreadable state keeps audio buffered.
+    /// Called by the UDP server for every chunk. Missing, stale or unreadable state keeps audio
+    /// buffered.
     pub fn speakerUp(ctx: *anyopaque) bool {
         const l: *LinkStatus = @ptrCast(@alignCast(ctx));
         const text = std.Io.Dir.cwd().readFile(l.io, l.path, &l.text) catch return false;
-        return std.mem.eql(u8, std.mem.trim(u8, text, " \t\r\n"), "connected");
+        if (!std.mem.eql(u8, std.mem.trim(u8, text, " \t\r\n"), "connected")) return false;
+        const st = std.Io.Dir.cwd().statFile(l.io, l.path, .{}) catch return false;
+        const now = Io.Clock.real.now(l.io).nanoseconds;
+        const age_ns = now - st.mtime.nanoseconds;
+        if (age_ns < 0) return false;
+        return age_ns <= @as(i96, l.max_age_s) * std.time.ns_per_s;
     }
 };
 
-/// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams. Each
-/// datagram is one 20 ms chunk except possibly the last at EOF.
+/// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams, each
+/// carrying one read of up to 10 ms (the final one may be shorter).
 pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, in: *Io.Reader) !void {
     var payload: [max_payload]u8 = undefined;
     var wire: [max_datagram]u8 = undefined;
@@ -785,8 +800,11 @@ pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAd
         const encoded = try Datagram.encode(&wire, seq, payload[0..n]);
         try socket.send(io, dest, encoded);
         seq += @intCast(n / (channels * 2));
-        // Pace at the audio rate so a file or a fast local source cannot overflow the hub socket.
-        try io.sleep(.fromMilliseconds(20), .awake);
+        // Pace at the audio rate, by the bytes actually sent, so a file or a fast local source
+        // cannot overflow the hub socket and audio plays at 1x regardless of read chunk size.
+        const bytes_per_second = sample_rate * channels * 2;
+        const pace_ns: i96 = @intCast(@as(u64, n) * std.time.ns_per_s / bytes_per_second);
+        try io.sleep(.fromNanoseconds(pace_ns), .awake);
     }
 }
 
@@ -1415,6 +1433,83 @@ fn checkPermutation(order: []const usize, present: u8) !void {
             try std.testing.expectEqual(want, got);
         }
     }
+}
+
+test "sender paces at the audio rate, not half speed" {
+    const io = std.testing.io;
+    // 0.4 s of stereo s16 at 48 kHz: 40 datagrams of 10 ms. Half-speed pacing would take 800 ms.
+    const audio = try std.testing.allocator.alloc(u8, 76800);
+    defer std.testing.allocator.free(audio);
+    @memset(audio, 7);
+    var reader: Io.Reader = .fixed(audio);
+    const recv_addr: Io.net.IpAddress = .{ .ip4 = .loopback(47995) };
+    const recv_sock = try recv_addr.bind(io, .{ .mode = .dgram });
+    defer recv_sock.close(io);
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender_sock = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender_sock.close(io);
+
+    const start = Io.Clock.awake.now(io).nanoseconds;
+    try sendStream(io, &sender_sock, &recv_addr, &reader);
+    const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
+    try std.testing.expect(elapsed >= 300 * std.time.ns_per_ms);
+    try std.testing.expect(elapsed <= 650 * std.time.ns_per_ms);
+}
+
+test "oversized UDP datagram is rejected, emits nothing and does not advance seq" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47996) };
+    var sink_buf: [256 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const AlwaysUp = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, AlwaysUp.speakerUp);
+    defer server.socket.close(io);
+
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(io_: Io, s: *UdpServer, b: *Bridge) !void {
+            _ = io_;
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ io, &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+
+    // Valid-looking header + max payload followed by junk: the old buffer truncated the junk
+    // away and accepted the first max_datagram bytes as a complete datagram.
+    var oversized: [max_datagram + 500]u8 = undefined;
+    std.mem.writeInt(u64, oversized[0..8], 0, .big);
+    @memset(oversized[header_len..], 'C');
+    try sender.send(io, &addr, &oversized);
+    try io.sleep(.fromMilliseconds(50), .awake);
+
+    var wire: [max_datagram]u8 = undefined;
+    try sender.send(io, &addr, datagram(&wire, 0, 480, 0));
+    try io.sleep(.fromMilliseconds(150), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+
+    try std.testing.expectEqual(@as(u64, 1), bridge.stats.ignored);
+    const heard = sink_buf[0..sink.buffered().len];
+    var found = false;
+    var i: usize = 0;
+    while (i + 480 <= heard.len / (channels * 2)) : (i += 1) {
+        if (frameAt(heard, i + 1) == 1 and frameAt(heard, i + 479) == 479) {
+            found = true;
+            break;
+        }
+    }
+    try std.testing.expect(found);
 }
 
 test "breaker: multiple pre-playout zero regions each accept late datagrams" {

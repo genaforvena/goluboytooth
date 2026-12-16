@@ -25,8 +25,10 @@ journalctl --user -u goluboytooth -f
 
 The first service keeps the speaker connected and rewrites `~/.config/goluboytooth/link-status`
 with `connected` or `not-connected` on every pass. The audio service listens on UDP 47990 and
-plays only to the BlueZ speaker sink; while the status is not `connected`, received audio waits in
-the 5-second ring buffer. Both units have `Restart=always`, so killing either process is harmless.
+plays only to the BlueZ speaker sink matching the configured speaker's address; while the status
+is not `connected` (or is older than 30 seconds, so a dead connect loop fails closed), received
+audio waits in the 5-second ring buffer. Both units have `Restart=always`, so killing either
+process is harmless.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
@@ -35,7 +37,8 @@ leaves the speaker alone, removing it restores `true` without restarting the ser
 ### Verify without radio (safe now)
 
 Check the receiver/sender path on loopback; status `connected` lets the bridge drain, and no
-speaker is touched:
+speaker is touched. The sent pattern is 3840 `A` bytes (one 20 ms chunk): the receiver pads with
+zero-byte silence, so removing zeros leaves exactly the 3840 `A` bytes if the sender worked:
 
 ```sh
 tmp=$(mktemp -d)
@@ -43,11 +46,25 @@ printf 'connected\n' > "$tmp/status"
 timeout 2 zig-out/bin/netaudio receive 127.0.0.1 47990 "$tmp/status" > "$tmp/out" &
 pid=$!
 sleep 0.2
-head -c 3840 /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990
+head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47990
 sleep 0.3
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
-wc -c "$tmp/out"   # at least 3840 bytes of received audio
+[ "$(tr -d '\0' < "$tmp/out" | wc -c)" -eq 3840 ] &&
+  [ "$(tr -d '\0A' < "$tmp/out" | wc -c)" -eq 0 ] &&
+  echo "connected: received the exact 3840 bytes once"
+
+# With any other status the receiver must emit nothing at all (separate port: 47990 may still be
+# releasing from the killed process).
+printf 'not-connected\n' > "$tmp/status"
+timeout 2 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" &
+pid=$!
+sleep 0.2
+head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47991
+sleep 0.2
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+[ ! -s "$tmp/none" ] && echo "not-connected: emitted nothing"
 rm -rf "$tmp"
 ```
 

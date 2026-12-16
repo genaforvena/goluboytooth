@@ -5,9 +5,27 @@ set -u
 status="${GBT_LINK_STATUS:-$HOME/.config/goluboytooth/link-status}"
 port="${GBT_PORT:-47990}"
 bin="${GBT_NETAUDIO:-$HOME/.local/bin/netaudio}"
+devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
+# The bonded speaker's address, normalized to lowercase hex without separators, so only its
+# bluez_output sink is used. Never printed: device addresses stay out of logs.
+want=$(tr -d '\n' < "$devices" 2>/dev/null |
+  sed -n 's/.*"address"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
+  tr 'A-F' 'a-f' | tr -d ':-_')
 while :; do
-  sink=$(pactl list short sinks 2>/dev/null |
-    awk '$2 ~ /^bluez_output\./ && $2 !~ /\.monitor$/ {print $2; exit}')
+  sink=""
+  if [ -n "$want" ]; then
+    sink=$(pactl list short sinks 2>/dev/null |
+      while read -r _ name _; do
+        addr=$(printf '%s' "$name" | sed -n 's/^bluez_output\.//p' |
+          tr 'A-F' 'a-f' | tr -d ':_-')
+        case "$addr" in
+          "$want"|"$want".*)
+            printf '%s\n' "$name"
+            break
+            ;;
+        esac
+      done)
+  fi
   if [ -z "$sink" ]; then
     sleep 2
     continue
