@@ -226,7 +226,38 @@ fn span(w: *Writer, a: ?i64, b: ?i64) Writer.Error!void {
 /// The report row 1.2 needs: each connect paired with its disconnect, how long the link
 /// lived, why it ended, how long until the next link, and a tally of distinct reasons.
 /// A link still open at the last record is "still up" to that record, never as ended.
-/// Damaged input says UNKNOWN exactly as `report` does. No address is ever printed.
+/// up= and gap= for the link ending at events[index], paired on (adapter, handle) as decode
+/// tracks open links. The backward search stops at another ending for that link, so a close
+/// is never crossed: a disconnect after a controller close has no connect in view.
+fn writePairing(w: *Writer, events: []const Event, index: usize) Writer.Error!void {
+    const e = events[index];
+    var opened: ?i64 = null;
+    var j = index;
+    while (j > 0) {
+        j -= 1;
+        const p = events[j];
+        if (p.adapter != e.adapter or p.handle != e.handle) continue;
+        if (p.kind == .disconnect or p.kind == .controller_closed) break;
+        if (p.kind == .connect) {
+            opened = p.time_us;
+            break;
+        }
+    }
+    if (opened == null) {
+        try w.writeAll(" up=unknown (its connect is not in these records)");
+    } else {
+        try w.writeAll(" up=");
+        try span(w, opened, e.time_us);
+    }
+    for (events[index + 1 ..]) |n| {
+        if (n.kind == .connect) {
+            try w.writeAll(" gap=");
+            try span(w, e.time_us, n.time_us);
+            break;
+        }
+    }
+}
+
 pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
     var counts: [256]u32 = @splat(0);
     var links: u32 = 0;
@@ -246,43 +277,19 @@ pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bo
                 try w.writeByte('\n');
             },
             .controller_closed => {
+                drops += 1;
                 try writeTime(w, e.time_us);
-                try w.print(" controller-closed handle={d}\n", .{e.handle});
+                try w.print(" controller-closed handle={d}", .{e.handle});
+                try writePairing(w, result.events, i);
+                try w.writeByte('\n');
             },
             .disconnect => {
                 drops += 1;
                 if (e.reason) |r| counts[r] += 1;
-                var opened: ?i64 = null;
-                var j = i;
-                while (j > 0) {
-                    j -= 1;
-                    const p = result.events[j];
-                    if (p.kind == .disconnect and p.handle == e.handle) break;
-                    if (p.kind == .connect and p.handle == e.handle) {
-                        opened = p.time_us;
-                        break;
-                    }
-                }
                 try writeTime(w, e.time_us);
                 try w.print(" disconnect handle={d}", .{e.handle});
                 if (e.reason) |r| try w.print(" reason=0x{x:0>2} ({s})", .{ r, reasonName(r) });
-                if (opened == null) {
-                    try w.writeAll(" up=unknown (its connect is not in these records)");
-                } else {
-                    try w.writeAll(" up=");
-                    try span(w, opened, e.time_us);
-                }
-                var next: ?i64 = null;
-                for (result.events[i + 1 ..]) |n| {
-                    if (n.kind == .connect) {
-                        next = n.time_us;
-                        break;
-                    }
-                }
-                if (next) |_| {
-                    try w.writeAll(" gap=");
-                    try span(w, e.time_us, next);
-                }
+                try writePairing(w, result.events, i);
                 try w.writeByte('\n');
             },
         }
@@ -291,11 +298,11 @@ pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bo
         if (e.kind != .connect) continue;
         var closed = false;
         for (result.events[i + 1 ..]) |n| {
-            if (n.handle == e.handle and (n.kind == .disconnect or n.kind == .controller_closed)) {
+            if (n.adapter == e.adapter and n.handle == e.handle and (n.kind == .disconnect or n.kind == .controller_closed)) {
                 closed = true;
                 break;
             }
-            if (n.handle == e.handle and n.kind == .connect) break;
+            if (n.adapter == e.adapter and n.handle == e.handle and n.kind == .connect) break;
         }
         if (!closed and result.final_us != null) {
             try writeTime(w, e.time_us);
@@ -489,6 +496,55 @@ test "drops never calls an open link ended, and damaged input stays UNKNOWN" {
     var w2: Writer = .fixed(&buffer);
     try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), data[0 .. data.len - 3])));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN cap: truncated record") != null);
+}
+
+test "drops pairs by adapter as well as handle" {
+    // Breaker, 2026-12-16: decode tracks open links per (adapter, handle), but dropsReport
+    // matched handle alone, so the adapter-0 link got up=unknown and a false still-up line.
+    const a0: u32 = 3;
+    const a1: u32 = (1 << 16) | 3;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(a0, connect_event, 0, 0) ++ record(a1, connect_event, 50, 0) ++ record(a1, disconnect_event, 60, 0) ++ record(a0, disconnect_event, 100, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "disconnect handle=11 reason=0x08 (connection timeout (link lost)) up=1m40s") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up") == null);
+}
+
+test "drops accounts for a link ended by controller close, and does not resurrect it" {
+    // Breaker, 2026-12-16: controller-closed got no up/gap and no tally, and a later
+    // disconnect reused the dead connect (up=20s across the close) as if the link lived.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(9, "", 10, 0) ++ record(3, connect_event, 25, 0) ++ record(3, disconnect_event, 30, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "controller-closed handle=11 up=10s gap=15s") != null);
+    var w2: Writer = .fixed(&buffer);
+    const data2 = monitor_header ++ record(3, connect_event, 0, 0) ++ record(9, "", 10, 0) ++ record(3, disconnect_event, 20, 0);
+    try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), data2)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=unknown (its connect is not in these records)") != null);
+}
+
+test "dropsReport survives mutated bytes" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const whole = monitor_header ++ record(3, connect_event, 1, 0) ++ record(3, disconnect_event, 2, 0);
+    var copy = whole[0..whole.len].*;
+    var buffer: [2048]u8 = undefined;
+    for (0..copy.len) |i| {
+        for ([_]u8{ 0x00, 0x01, 0x7f, 0x80, 0xff }) |byte| {
+            copy = whole[0..whole.len].*;
+            copy[i] = byte;
+            var w: Writer = .fixed(&buffer);
+            _ = try dropsReport(&w, "cap", try decode(arena.allocator(), &copy));
+        }
+        var w: Writer = .fixed(&buffer);
+        _ = try dropsReport(&w, "cap", try decode(arena.allocator(), whole[0..i]));
+    }
 }
 
 test "a cut between records never reads as covering what was cut off" {
