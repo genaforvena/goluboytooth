@@ -162,6 +162,17 @@ fn find(body: dbus.Cursor, address: []const u8) !Found {
 const speaker = "02:00:00" ++ ":" ++ "00:00:01";
 const device = "/org/bluez/hci0/dev_x";
 
+/// Whether a message's member is `name`. The header stores it as a length-prefixed string, so a
+/// whole match keeps `Connect` from matching `Disconnect` or `ConnectProfile`.
+fn memberIs(fields: []const u8, name: []const u8) bool {
+    var needle: [4 + 64 + 1]u8 = undefined;
+    if (name.len > 64) return false;
+    std.mem.writeInt(u32, needle[0..4], @intCast(name.len), .little);
+    @memcpy(needle[4..][0..name.len], name);
+    needle[4 + name.len] = 0;
+    return std.mem.find(u8, fields, needle[0 .. 5 + name.len]) != null;
+}
+
 /// What the fake BlueZ knows.
 const World = struct {
     powered: bool = true,
@@ -307,10 +318,10 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
             sig = "a{oa{sa{sv}}}";
             try w.objects(&b);
-        } else if (std.mem.find(u8, fields, "ConnectProfile") != null) {
+        } else if (memberIs(fields, "ConnectProfile")) {
             w.profile_connects += 1;
             if (std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
-        } else if (std.mem.find(u8, fields, "Device1") != null) {
+        } else if (memberIs(fields, "Connect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.connects += 1;
             if (w.silent) continue;
             // As BlueZ does: `Connect` on a link that is already up is refused.
@@ -318,7 +329,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 w.link = true;
                 w.audio = true;
             }
-        } else if (std.mem.find(u8, fields, "Hello") == null) {
+        } else if (!memberIs(fields, "Hello")) {
             // Hello is the bus handshake each connection opens with; it touches no device.
             w.other += 1;
         }
@@ -396,4 +407,18 @@ test "a refused connect is unreachable" {
 test "a connect that is never answered is given up" {
     var w: World = .{ .silent = true };
     try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 2, 1));
+}
+
+test "the member is matched whole: a Disconnect is not a connect" {
+    var buf: [512]u8 = undefined;
+    const call = dbus.Call{ .destination = "org.bluez", .path = device, .interface = "org.bluez.Device1", .member = "" };
+    var c = call;
+    c.member = "Connect";
+    try std.testing.expect(memberIs(try dbus.encodeCall(&buf, 1, c), "Connect"));
+    c.member = "Disconnect";
+    const sent = try dbus.encodeCall(&buf, 2, c);
+    try std.testing.expect(!memberIs(sent, "Connect"));
+    try std.testing.expect(memberIs(sent, "Disconnect"));
+    c.member = "ConnectProfile";
+    try std.testing.expect(!memberIs(try dbus.encodeCall(&buf, 3, c), "Connect"));
 }

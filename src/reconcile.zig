@@ -115,7 +115,8 @@ const Fake = struct {
         if (!f.alive()) return error.Killed;
         if (!f.instant) f.now += observe_s;
         if (f.broken) return error.NoBlueZ;
-        return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.connected_at != null };
+        // As BlueZ does: switching the radio off drops the link.
+        return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.powered and f.connected_at != null };
     }
 
     fn connect(f: *Fake) !void {
