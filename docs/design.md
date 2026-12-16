@@ -19,6 +19,13 @@
   distinct failure becomes a test that runs without hardware.
 - **Peripherals see an ordinary host.** Compatibility is at the protocol level.
 
+## Language
+
+Zig (0.17.1), from the start: one static binary, explicit memory and errors, no runtime. Standard
+library only; a dependency needs a written reason here. Talking to BlueZ means speaking D-Bus, which
+the standard library does not do, so we write the small client we need. Python stays only in
+`checks/`, which belongs to the plant's machinery, not the product.
+
 ## Order of work
 
 1. Measure: record the speaker on stock Linux (BlueZ), and report every drop with its reason.
@@ -27,7 +34,8 @@
 3. Break it on purpose: kill, reset, restart, silence. Fix what does not come back.
 4. Network audio into the hub, buffered across link gaps.
 5. Only where recorded failures show BlueZ is the cause: our own host stack on a dedicated dongle,
-   starting from Google's Bumble. Not before.
+   written in Zig. Google's Bumble (Python) is a reference to
+   compare behaviour with. Not before.
 6. Keyboard. Needs an answer for typing before an operating system is up.
 
 ## Limits

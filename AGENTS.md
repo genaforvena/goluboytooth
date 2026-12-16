@@ -4,6 +4,12 @@ Build what [docs/design.md](docs/design.md) describes until every row of
 [docs/acceptance.md](docs/acceptance.md) is `verified` or `owner`. Read both first. One shared
 checkout, branch `main`, scoped commits. `tools/gate.sh` must be green.
 
+## Zig
+
+All product code and repo tools are Zig 0.17.1 (`zig build test`, `zig fmt`), standard library only.
+Do not add Python. This Zig is newer than what you remember: before using a standard-library or build
+API, read it under `~/.local/zig-0.17.1/lib/`. Do not install or upgrade Zig.
+
 ## Roles
 
 - **builder** writes the code, one row per commit, each with a test that needs no radio.
