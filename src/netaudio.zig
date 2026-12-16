@@ -92,6 +92,19 @@ pub const Ring = struct {
         return true;
     }
 
+    /// Prepend `n` zero bytes before the current contents. False (nothing changed) if they do
+    /// not fit.
+    pub fn prependZeros(r: *Ring, n: usize) bool {
+        if (n > r.buf.len - r.len) return false;
+        if (n == 0) return true;
+        r.tail = (r.tail + r.buf.len - n) % r.buf.len;
+        const first = @min(n, r.buf.len - r.tail);
+        @memset(r.buf[r.tail..][0..first], 0);
+        @memset(r.buf[0 .. n - first], 0);
+        r.len += n;
+        return true;
+    }
+
     pub fn overwrite(r: *Ring, offset: usize, data: []const u8) void {
         const start = (r.tail + offset) % r.buf.len;
         const first = @min(data.len, r.buf.len - start);
@@ -223,24 +236,41 @@ pub const Bridge = struct {
                         b.appendRing(seq, payload);
                         return;
                     }
-                    const total: usize = @intCast((frames + gap_frames) * channels * 2);
-                    var zeros: [max_payload]u8 = undefined;
-                    @memset(&zeros, 0);
+                    const total_frames = frames + gap_frames;
+                    const total: usize = @intCast(total_frames * channels * 2);
+                    // Trim the front of the new timeline (oldest audio) if the ring is too full.
+                    // The gap zeros are zero-filled directly in the ring, in any length.
+                    var keep_payload = payload;
+                    var keep_seq = seq;
+                    var gap_lo = end;
+                    const gap_hi = base;
                     if (total > b.ring.capacity() - b.ring.len) {
                         const need = total - (b.ring.capacity() - b.ring.len);
-                        b.stats.dropped += b.ring.discard(need);
+                        b.stats.dropped += need;
+                        const need_frames = need / (channels * 2);
+                        if (need_frames <= frames) {
+                            keep_payload = payload[need..];
+                            keep_seq = seq + need_frames;
+                        } else {
+                            keep_payload = payload[payload.len..];
+                            gap_lo = end + (need_frames - frames);
+                            keep_seq = gap_lo;
+                        }
                     }
-                    const gap_bytes: usize = @intCast(gap_frames * channels * 2);
-                    if (gap_bytes > 0) _ = b.ring.prepend(zeros[0..gap_bytes]);
-                    if (!b.ring.prepend(payload)) {
+                    if (gap_hi > gap_lo and !b.ring.prependZeros(@intCast((gap_hi - gap_lo) * channels * 2))) {
                         b.stats.dropped += payload.len;
                         b.stats.ignored += 1;
                         return;
                     }
-                    b.zero_lo = end;
-                    b.zero_hi = base;
-                    b.base_seq = seq;
-                    b.next_seq = seq;
+                    if (keep_payload.len > 0 and !b.ring.prepend(keep_payload)) {
+                        b.stats.dropped += keep_payload.len;
+                        b.stats.ignored += 1;
+                        return;
+                    }
+                    b.zero_lo = gap_lo;
+                    b.zero_hi = gap_hi;
+                    b.base_seq = keep_seq;
+                    b.next_seq = keep_seq;
                     return;
                 }
                 if (seq < base) {
@@ -249,18 +279,23 @@ pub const Bridge = struct {
                         b.next_seq = seq;
                         return;
                     }
-                    const rest = payload[trim..];
-                    if (!b.ring.prepend(rest)) {
-                        const need = rest.len - (b.ring.capacity() - b.ring.len);
-                        b.stats.dropped += b.ring.discard(need);
-                        if (!b.ring.prepend(rest)) {
-                            b.stats.dropped += rest.len;
-                            b.stats.ignored += 1;
-                            return;
-                        }
+                    // Only the prefix before the ring's oldest byte is new audio.
+                    var prefix = payload[0..trim];
+                    var keep_seq = seq;
+                    const free = b.ring.capacity() - b.ring.len;
+                    if (prefix.len > free) {
+                        const need = prefix.len - free;
+                        b.stats.dropped += need;
+                        prefix = prefix[need..];
+                        keep_seq = seq + need / (channels * 2);
                     }
-                    b.base_seq = seq;
-                    b.next_seq = seq;
+                    if (prefix.len > 0 and !b.ring.prepend(prefix)) {
+                        b.stats.dropped += prefix.len;
+                        b.stats.ignored += 1;
+                        return;
+                    }
+                    b.base_seq = keep_seq;
+                    b.next_seq = keep_seq;
                     return;
                 }
             }
@@ -445,15 +480,15 @@ pub const Bridge = struct {
         while (filled < out.len) {
             if (b.base_seq) |base| {
                 if (b.next_seq < base) {
-                    b.stats.skipped_frames += base - b.next_seq;
+                    b.stats.skipped_frames = satAdd(b.stats.skipped_frames, base - b.next_seq);
                     b.next_seq = base;
                 }
             }
             const n = b.ring.peek(out[filled..]);
             if (n > 0) {
                 b.ring.pop(n);
-                if (b.base_seq) |base| b.base_seq = base + n / (channels * 2);
-                b.next_seq += n / (channels * 2);
+                if (b.base_seq) |base| b.base_seq = satAdd(base, n / (channels * 2));
+                b.next_seq = satAdd(b.next_seq, n / (channels * 2));
                 b.stats.emitted += n;
                 filled += n;
                 b.flushPending();
@@ -486,7 +521,7 @@ pub const Bridge = struct {
         if (filled < out.len) {
             @memset(out[filled..], 0);
             b.stats.silence += out.len - filled;
-            b.next_seq += (out.len - filled) / (channels * 2);
+            b.next_seq = satAdd(b.next_seq, (out.len - filled) / (channels * 2));
         }
         return out.len;
     }
@@ -1001,4 +1036,85 @@ test "breaker: ingest near u64 max and oversize payload do not panic" {
     bridge2.receiveDatagram(datagram(&wire, 0, 480, 0));
     bridge2.ingest(960, &big);
     try std.testing.expect(bridge2.stats.dropped >= big.len or bridge2.stats.ignored >= 1);
+}
+
+test "breaker: pre-playout rewind across a gap longer than one datagram loses nothing" {
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 100000, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    try std.testing.expectEqual(@as(u64, 0), bridge.stats.dropped);
+    try std.testing.expectEqual(@as(usize, (480 + 99520 + 480) * channels * 2), bridge.ring.len);
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    // The 99520-frame gap is silence, not garbage from a truncated zero buffer.
+    _ = bridge.drain(&chunk);
+    for (&chunk) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    // Advance to the last 480 frames: the old datagram at seq 100000.
+    var small_chunk: [80 * channels * 2]u8 = undefined;
+    while (bridge.ring.len > 480 * channels * 2) {
+        _ = bridge.drain(&small_chunk);
+    }
+    try std.testing.expectEqual(@as(usize, 480 * channels * 2), bridge.ring.len);
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, @intCast(100000 % 30000)), frameAt(&chunk, 0));
+    try std.testing.expectEqual(@as(i16, @intCast((100000 + 479) % 30000)), frameAt(&chunk, 479));
+}
+
+test "breaker: pre-playout rewind near a full ring stays bounded and ordered" {
+    const cap_chunks = 110;
+    var storage: [cap_chunks * 480 * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 10800, 480, 0));
+    var seq: u64 = 10800 + 480;
+    while (seq < 10800 + (cap_chunks - 1) * 480) : (seq += 480) {
+        bridge.receiveDatagram(datagram(&wire, seq, 480, 0));
+    }
+    try std.testing.expectEqual(@as(usize, (cap_chunks - 1) * 480 * channels * 2), bridge.ring.len);
+    // Rewind with a 10320-frame gap into a ring with only one chunk free: the oldest
+    // 10320 frames of the new timeline are dropped, leaving 480 gap frames then the old ring.
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    try std.testing.expectEqual(@as(usize, storage.len), bridge.ring.len);
+    try std.testing.expectEqual(@as(u64, 10320 * channels * 2), bridge.stats.dropped);
+    try std.testing.expectEqual(@as(u64, 10320), bridge.base_seq.?);
+    _ = bridge.drain(&chunk);
+    for (&chunk) |byte| try std.testing.expectEqual(@as(u8, 0), byte);
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, @intCast(10800 % 30000)), frameAt(&chunk, 0));
+}
+
+test "breaker: drain near u64 max saturates without panic" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var payload: [2 * channels * 2]u8 = undefined;
+    @memset(&payload, 1);
+    bridge.ingest(std.math.maxInt(u64) - 2, &payload);
+    var out: [480 * channels * 2]u8 = undefined;
+    _ = bridge.drain(&out);
+    try std.testing.expectEqual(std.math.maxInt(u64), bridge.next_seq);
+    try std.testing.expectEqual(@as(u64, payload.len), bridge.stats.emitted);
+    try std.testing.expectEqual(@as(u64, out.len - payload.len), bridge.stats.silence);
+    _ = bridge.drain(&out); // ongoing underrun at the ceiling cannot wrap either
+    try std.testing.expectEqual(std.math.maxInt(u64), bridge.next_seq);
+}
+
+test "breaker: pre-playout rewind overlapping the ring start prepends only the new prefix" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 0));
+    // Frames 240..720 overlap the ring's 480..960; only frames 240..480 are new.
+    bridge.receiveDatagram(datagram(&wire, 240, 480, 0));
+    try std.testing.expectEqual(@as(u64, 240), bridge.base_seq.?);
+    try std.testing.expectEqual(@as(usize, 720 * channels * 2), bridge.ring.len);
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 240), frameAt(&chunk, 0));
+    try std.testing.expectEqual(@as(i16, 719), frameAt(&chunk, 479));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 720), frameAt(&chunk, 0));
 }
