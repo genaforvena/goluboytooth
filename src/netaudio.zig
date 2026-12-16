@@ -725,6 +725,13 @@ pub const UdpServer = struct {
     link_ctx: *anyopaque,
     speaker_up: *const fn (ctx: *anyopaque) bool,
     chunk_s_ms: u32 = 20,
+    /// Audio buffered before playout starts. A 1x sender delivers one 10 ms datagram every
+    /// 10 ms; draining a full chunk on the first datagram pads with silence and advances past
+    /// the next datagram still in flight, so wait for a few chunks of lead.
+    prebuffer_ms: u32 = 60,
+    /// Flush a shorter buffered tail (for example a single datagram) once the sender has been
+    /// quiet this long, so short clips still play.
+    idle_flush_ms: u32 = 60,
 
     pub fn bind(io: Io, addr: Io.net.IpAddress, out: *Io.Writer, link_ctx: *anyopaque, speaker_up: *const fn (ctx: *anyopaque) bool) !UdpServer {
         const socket = try Io.net.IpAddress.bind(&addr, io, .{ .mode = .dgram });
@@ -736,28 +743,49 @@ pub const UdpServer = struct {
         // both the trunc flag and a length above max_datagram; never accepted as a valid one.
         var wire: [max_datagram + 1]u8 = undefined;
         var chunk: [sample_rate * channels * 2 / 50]u8 = undefined; // 20 ms
+        const frame_bytes = channels * 2;
+        const period_ns: i96 = @as(i96, s.chunk_s_ms) * std.time.ns_per_ms;
+        const prebuffer_bytes: usize = @as(usize, s.prebuffer_ms) * sample_rate * frame_bytes / 1000;
+        const idle_limit_ns: i96 = @as(i96, s.idle_flush_ms) * std.time.ns_per_ms;
+        var last_rx_ns: i96 = Io.Clock.awake.now(s.io).nanoseconds;
         while (true) {
+            const started_ns = Io.Clock.awake.now(s.io).nanoseconds;
+            var got_datagram = false;
             while (true) {
                 const msg = s.socket.receiveTimeout(s.io, &wire, .{ .deadline = .fromNow(s.io, .{ .raw = .fromMilliseconds(1), .clock = .awake }) }) catch |err| switch (err) {
                     error.Timeout => break,
                     else => return err,
                 };
+                got_datagram = true;
                 if (msg.flags.trunc or msg.data.len > max_datagram) {
                     bridge.stats.ignored += 1;
                     continue;
                 }
                 bridge.receiveDatagram(msg.data);
             }
+            const now_ns = Io.Clock.awake.now(s.io).nanoseconds;
+            if (got_datagram) last_rx_ns = now_ns;
             if (s.speaker_up(s.link_ctx)) {
-                _ = bridge.drain(&chunk);
+                // Before playout starts, hold until the lead is buffered; flush a short tail
+                // only after the sender has gone quiet, never mid-stream.
+                const wait_lead = !bridge.played and bridge.ring.len > 0 and
+                    bridge.ring.len < prebuffer_bytes and now_ns - last_rx_ns < idle_limit_ns;
+                const wait_first = !bridge.played and bridge.ring.len == 0;
+                if (wait_lead or wait_first) {
+                    @memset(&chunk, 0);
+                } else {
+                    _ = bridge.drain(&chunk);
+                }
                 try s.out.writeAll(&chunk);
                 try s.out.flush();
-                try s.io.sleep(.fromMilliseconds(s.chunk_s_ms), .awake);
-            } else {
-                try s.io.sleep(.fromMilliseconds(s.chunk_s_ms), .awake);
             }
-            // pacing: one 20ms chunk per chunk_s_ms even when up, so a pipe/file sink sees
-            // audio at 1x, not a burst drain. Blocked pipe = natural backpressure.
+            // Pacing: one 20 ms chunk per chunk_s_ms of wall time, minus the receive wait, so
+            // the 1 ms poll does not make the drain run slower than the sender. Blocked pipe
+            // writes are natural backpressure and skip the sleep.
+            const elapsed_ns = Io.Clock.awake.now(s.io).nanoseconds - started_ns;
+            if (elapsed_ns < period_ns) {
+                try s.io.sleep(.fromNanoseconds(period_ns - elapsed_ns), .awake);
+            }
         }
     }
 };
@@ -1510,6 +1538,112 @@ test "oversized UDP datagram is rejected, emits nothing and does not advance seq
         }
     }
     try std.testing.expect(found);
+}
+
+test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47997) };
+    var sink_buf: [512 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    // The docs loopback check: two 10 ms datagrams (3840 `A` bytes) sent at 1x.
+    var audio: [3840]u8 = undefined;
+    @memset(&audio, 'A');
+    var reader: Io.Reader = .fixed(&audio);
+    try sendStream(io, &sender, &addr, &reader);
+    try io.sleep(.fromMilliseconds(300), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    var count: usize = 0;
+    for (heard) |byte| {
+        if (byte == 'A') {
+            count += 1;
+        } else try std.testing.expectEqual(@as(u8, 0), byte);
+    }
+    try std.testing.expectEqual(@as(usize, 3840), count);
+}
+
+test "prebuffer: a 1x live stream loses no frames" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47998) };
+    var sink_buf: [1024 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+
+    // 250 ms at 1x: 25 datagrams, frame i carries i + 1 so silence stays distinguishable.
+    const total_frames = 12000;
+    var audio: [total_frames * channels * 2]u8 = undefined;
+    for (0..total_frames) |i| {
+        const v: i16 = @intCast(i + 1);
+        const at = i * channels * 2;
+        std.mem.writeInt(i16, audio[at..][0..2], v, .little);
+        std.mem.writeInt(i16, audio[at + 2 ..][0..2], v, .little);
+    }
+    var reader: Io.Reader = .fixed(&audio);
+    try sendStream(io, &sender, &addr, &reader);
+    try io.sleep(.fromMilliseconds(500), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    const heard_frames = heard.len / (channels * 2);
+    var first: ?usize = null;
+    for (0..heard_frames) |i| {
+        if (frameAt(heard, i) != 0) {
+            first = i;
+            break;
+        }
+    }
+    try std.testing.expect(first != null);
+    const start = first.?;
+    for (0..total_frames) |i| {
+        try std.testing.expectEqual(@as(i16, @intCast(i + 1)), frameAt(heard, start + i));
+    }
+    for (start + total_frames..heard_frames) |i| {
+        try std.testing.expectEqual(@as(i16, 0), frameAt(heard, i));
+    }
+    try std.testing.expectEqual(@as(u64, total_frames * channels * 2), bridge.stats.emitted);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
 test "breaker: multiple pre-playout zero regions each accept late datagrams" {

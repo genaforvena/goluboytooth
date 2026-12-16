@@ -37,13 +37,14 @@ leaves the speaker alone, removing it restores `true` without restarting the ser
 ### Verify without radio (safe now)
 
 Check the receiver/sender path on loopback; status `connected` lets the bridge drain, and no
-speaker is touched. The sent pattern is 3840 `A` bytes (one 20 ms chunk): the receiver pads with
-zero-byte silence, so removing zeros leaves exactly the 3840 `A` bytes if the sender worked:
+speaker is touched. The sent pattern is 3840 `A` bytes (one 20 ms chunk): the receiver buffers a
+60 ms lead before starting playout and flushes a shorter tail after 60 ms of quiet, so removing
+zeros leaves exactly the 3840 `A` bytes if the sender worked:
 
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
-timeout 2 zig-out/bin/netaudio receive 127.0.0.1 47990 "$tmp/status" > "$tmp/out" &
+zig-out/bin/netaudio receive 127.0.0.1 47990 "$tmp/status" > "$tmp/out" &
 pid=$!
 sleep 0.2
 head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47990
@@ -57,7 +58,7 @@ wait "$pid" 2>/dev/null || true
 # With any other status the receiver must emit nothing at all (separate port: 47990 may still be
 # releasing from the killed process).
 printf 'not-connected\n' > "$tmp/status"
-timeout 2 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" &
+zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" &
 pid=$!
 sleep 0.2
 head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47991

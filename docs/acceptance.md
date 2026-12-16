@@ -18,7 +18,7 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 2.7 | The hub rebooted: the same | owner |
 | 2.8 | Restart of `bluetoothd`: the same | owner |
 | 3.1 | Experiment: does a silent stream stop the speaker's idle power-off? Recorded answer with the capture's evidence | todo |
-| 4.1 | Another computer plays to the speaker over the network without knowing it is Bluetooth; a link gap shorter than the buffer loses no audio | todo |
+| 4.1 | Another computer plays to the speaker over the network without knowing it is Bluetooth; a link gap shorter than the buffer loses no audio | landed |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |
