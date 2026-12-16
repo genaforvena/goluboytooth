@@ -244,7 +244,7 @@ fn span(w: *Writer, a: ?i64, b: ?i64) Writer.Error!void {
 /// up= and gap= for the link ending at events[index], paired on (adapter, handle) as decode
 /// tracks open links. The backward search stops at another ending for that link, so a close
 /// is never crossed: a disconnect after a controller close has no connect in view.
-fn writePairing(w: *Writer, events: []const Event, index: usize) Writer.Error!void {
+fn writePairing(w: *Writer, events: []const Event, index: usize, times_reliable: bool) Writer.Error!void {
     const e = events[index];
     var opened: ?i64 = null;
     var j = index;
@@ -262,12 +262,12 @@ fn writePairing(w: *Writer, events: []const Event, index: usize) Writer.Error!vo
         try w.writeAll(" up=unknown (its connect is not in these records)");
     } else {
         try w.writeAll(" up=");
-        try span(w, opened, e.time_us);
+        if (times_reliable) try span(w, opened, e.time_us) else try w.writeAll("unknown");
     }
     for (events[index + 1 ..]) |n| {
         if (n.kind == .connect) {
             try w.writeAll(" gap=");
-            try span(w, e.time_us, n.time_us);
+            if (times_reliable) try span(w, e.time_us, n.time_us) else try w.writeAll("unknown");
             break;
         }
     }
@@ -295,7 +295,7 @@ fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Erro
                 drops += 1;
                 try writeTime(w, e.time_us);
                 try w.print(" controller-closed handle={d}", .{e.handle});
-                try writePairing(w, result.events, i);
+                try writePairing(w, result.events, i, times_reliable);
                 try w.writeByte('\n');
             },
             .disconnect => {
@@ -304,7 +304,7 @@ fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Erro
                 try writeTime(w, e.time_us);
                 try w.print(" disconnect handle={d}", .{e.handle});
                 if (e.reason) |r| try w.print(" reason=0x{x:0>2} ({s})", .{ r, reasonName(r) });
-                try writePairing(w, result.events, i);
+                try writePairing(w, result.events, i, times_reliable);
                 try w.writeByte('\n');
             },
         }
@@ -795,6 +795,27 @@ test "still-up in a reversed file prints up=unknown, never a definite span" {
     const clean_data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, failed_event, 20, 0);
     try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), clean_data)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "still-up handle=11 up=20s") != null);
+}
+
+test "paired up= and gap= are unknown in a reversed file, definite when clean" {
+    // Breaker on 6f1f9ad: still-up was gated to up=unknown, but writePairing
+    // still printed definite positive spans in a reversed file (exit 3):
+    // connect 0s, fail 20s, disconnect 10s printed up=10s; a reversed pair
+    // printed up=unknown gap=30s on the same line. Multi-file out-of-order
+    // showed the same. Negative spans already printed unknown via span().
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, failed_event, 20, 0) ++ record(3, disconnect_event, 10, 0) ++ record(3, connect_event, 40, 0);
+    try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=unknown gap=unknown") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=10s") == null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "gap=30s") == null);
+    var w2: Writer = .fixed(&buffer);
+    const clean_data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, disconnect_event, 10, 0) ++ record(3, connect_event, 40, 0);
+    try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), clean_data)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=10s gap=30s") != null);
 }
 
 test "dropsReport survives mutated bytes" {
