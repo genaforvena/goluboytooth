@@ -10,11 +10,6 @@ const Io = std.Io;
 const dbus = @import("dbus.zig");
 const reconcile = @import("reconcile.zig");
 
-/// A try that takes longer is given up, so that two tries and the pause between them stay within
-/// the 30 seconds promised: 10 + 10 + 10.
-pub const connect_s = 10;
-const observe_s = 5;
-
 pub const Bluez = struct {
     io: Io,
     /// The speaker, as BlueZ writes it: six hex pairs with colons.
@@ -22,10 +17,10 @@ pub const Bluez = struct {
     /// Scratch space for replies; 256 KiB is plenty for a house.
     buf: []u8,
     bus: []const u8 = dbus.system_bus,
-    connect_timeout_s: i64 = connect_s,
+    connect_timeout_s: i64 = reconcile.connect_s,
 
     pub fn observe(b: *Bluez) !reconcile.Observed {
-        var c: dbus.Connection = try .open(b.io, b.bus, observe_s, b.buf);
+        var c: dbus.Connection = try .open(b.io, b.bus, reconcile.observe_s, b.buf);
         defer c.close();
         return (try b.look(&c)).observed;
     }
@@ -355,13 +350,13 @@ fn passAgainst(w: *World, clients: usize, connect_timeout_s: i64) !reconcile.Sta
 
 test "a pass over the bus connects the speaker" {
     var w: World = .{};
-    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, connect_s));
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.connects);
 }
 
 test "a refused connect is unreachable" {
     var w: World = .{ .refuses = true };
-    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 2, connect_s));
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 2, reconcile.connect_s));
 }
 
 test "a connect that is never answered is given up" {

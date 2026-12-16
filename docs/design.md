@@ -38,6 +38,13 @@ the standard library does not do, so we write the small client we need. Python s
    compare behaviour with. Not before.
 6. Keyboard. Needs an answer for typing before an operating system is up.
 
+## The 30 second budget
+
+A bonded speaker does not announce itself, so the loop finds it by trying. An observation is given up
+after 2 s, a connect after 10 s, and the loop pauses 5 s between passes. A speaker that comes into
+range just after a try started is then reported connected within 10 + 5 + 2 + 10 + 2 = 29 s. There
+is no room for a growing back-off: the fixed pause is the bound on retries.
+
 ## Limits
 
 - A speaker that has switched itself off cannot be woken over Bluetooth, as far as we know. Whether

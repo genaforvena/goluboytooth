@@ -9,9 +9,17 @@
 //! try to connect. So "reachable means connected within 30 seconds" is met by trying often enough.
 const std = @import("std");
 
-/// Pause between passes. A speaker that comes into range just after a failed try waits this long
-/// plus one more connect (and one in flight before it), which must stay inside 30 seconds.
-pub const interval_s = 10;
+/// The longest one observation and one connect may take; BlueZ is given up on after that.
+pub const observe_s = 2;
+pub const connect_s = 10;
+/// Pause between passes.
+pub const interval_s = 5;
+
+// The worst case: the speaker comes into range just after a try started. That try fails, then come
+// the pause and a pass that observes, connects and observes again.
+comptime {
+    std.debug.assert(connect_s + interval_s + observe_s + connect_s + observe_s <= 30);
+}
 
 pub const Observed = struct {
     powered: bool,
@@ -59,8 +67,8 @@ const Fake = struct {
     now: u32 = 0,
     /// The speaker answers from this second on.
     reachable_at: u32 = 0,
-    /// How long a connect takes, whether it succeeds or not (BR/EDR page timeout is about 5 s).
-    connect_s: u32 = 6,
+    /// When the loop first said "connected".
+    reported_at: ?u32 = null,
     powered: bool = true,
     bonded: bool = true,
     broken: bool = false,
@@ -75,9 +83,13 @@ const Fake = struct {
         return true;
     }
 
-    fn report(_: *Fake, _: Status) void {}
+    fn report(f: *Fake, status: Status) void {
+        if (status == .connected and f.reported_at == null) f.reported_at = f.now;
+    }
 
+    /// Observations and connects are as slow as they are allowed to be.
     fn observe(f: *Fake) !Observed {
+        f.now += observe_s;
         if (f.broken) return error.NoBlueZ;
         return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.connected_at != null };
     }
@@ -85,7 +97,7 @@ const Fake = struct {
     fn connect(f: *Fake) !void {
         f.connects += 1;
         const started = f.now;
-        f.now += f.connect_s;
+        f.now += connect_s;
         if (f.lies) return;
         if (started < f.reachable_at) return error.PageTimeout;
         f.connected_at = f.now;
@@ -101,7 +113,7 @@ test "a reachable speaker is connected within 30 seconds, whenever it appears" {
     for (0..100) |at| {
         var f: Fake = .{ .reachable_at = @intCast(at) };
         run(&f);
-        try std.testing.expect(f.connected_at.? - f.reachable_at <= 30);
+        try std.testing.expect(f.reported_at.? - f.reachable_at <= 30);
     }
 }
 
@@ -109,10 +121,11 @@ test "a dropped link is brought back within 30 seconds by a loop started from no
     var f: Fake = .{};
     run(&f);
     f.connected_at = null;
+    f.reported_at = null;
     const dropped = f.now;
     f.stop_at = dropped + 60;
     run(&f);
-    try std.testing.expect(f.connected_at.? - dropped <= 30);
+    try std.testing.expect(f.reported_at.? - dropped <= 30);
 }
 
 test "a connected speaker is left alone" {
