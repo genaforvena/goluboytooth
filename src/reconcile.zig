@@ -77,6 +77,10 @@ const Fake = struct {
     connects: u32 = 0,
     stop_at: u32 = 200,
     unreadable: bool = false,
+    /// BlueZ answers at once, so only the pause holds the loop back.
+    instant: bool = false,
+    reports: u32 = 0,
+    last: ?Status = null,
 
     fn wanted(f: *Fake) !bool {
         if (f.unreadable) return error.NoFile;
@@ -84,12 +88,14 @@ const Fake = struct {
     }
 
     fn report(f: *Fake, status: Status) void {
+        f.reports += 1;
+        f.last = status;
         if (status == .connected and f.reported_at == null) f.reported_at = f.now;
     }
 
     /// Observations and connects are as slow as they are allowed to be.
     fn observe(f: *Fake) !Observed {
-        f.now += observe_s;
+        if (!f.instant) f.now += observe_s;
         if (f.broken) return error.NoBlueZ;
         return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.connected_at != null };
     }
@@ -97,7 +103,7 @@ const Fake = struct {
     fn connect(f: *Fake) !void {
         f.connects += 1;
         const started = f.now;
-        f.now += connect_s;
+        if (!f.instant) f.now += connect_s;
         if (f.lies) return;
         if (started < f.reachable_at) return error.PageTimeout;
         f.connected_at = f.now;
@@ -155,4 +161,25 @@ test "connected is only claimed from an observation" {
     try std.testing.expectEqual(.unreachable_, pass(&liar, true));
     var gone: Fake = .{ .broken = true };
     try std.testing.expectEqual(.unknown, pass(&gone, true));
+}
+
+test "a speaker that never answers is tried at most once per pause, and never called connected" {
+    const hour = 3600;
+    // Failing at once or only at the deadline, and a connect that claims success.
+    for ([_]Fake{ .{ .instant = true }, .{}, .{ .instant = true, .lies = true } }) |start| {
+        var f = start;
+        f.reachable_at = std.math.maxInt(u32);
+        f.stop_at = hour;
+        run(&f);
+        const try_s: u32 = if (f.instant) 0 else observe_s + connect_s;
+        try std.testing.expect(f.connects > 0);
+        try std.testing.expect(f.connects <= hour / (interval_s + try_s) + 1);
+        try std.testing.expectEqual(null, f.reported_at);
+        try std.testing.expectEqual(Status.unreachable_, f.last.?);
+    }
+    var gone: Fake = .{ .instant = true, .broken = true, .stop_at = hour };
+    run(&gone);
+    try std.testing.expect(gone.reports <= hour / interval_s + 1);
+    try std.testing.expectEqual(0, gone.connects);
+    try std.testing.expectEqual(Status.unknown, gone.last.?);
 }

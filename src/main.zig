@@ -22,6 +22,16 @@ pub fn parse(arena: std.mem.Allocator, text: []const u8) !Speaker {
     return site.speaker;
 }
 
+/// The status as a person reads it. A speaker that cannot be reached may be off, far away or busy:
+/// which of these, and so its state, is UNKNOWN.
+fn words(status: reconcile.Status) []const u8 {
+    return switch (status) {
+        .unreachable_ => "UNKNOWN (unreachable)",
+        .unknown => "UNKNOWN (BlueZ or the site file cannot be read)",
+        else => @tagName(status),
+    };
+}
+
 /// What the loop talks to: BlueZ for the facts, the site file for the wish.
 const House = struct {
     io: std.Io,
@@ -54,7 +64,7 @@ const House = struct {
     pub fn report(h: *House, status: reconcile.Status) void {
         if (h.said == status) return;
         h.said = status;
-        h.out.print("speaker: {s}\n", .{std.mem.trimEnd(u8, @tagName(status), "_")}) catch {};
+        h.out.print("speaker: {s}\n", .{words(status)}) catch {};
         h.out.flush() catch {};
     }
 
@@ -97,4 +107,10 @@ test "the desired state is read from the site file" {
     try std.testing.expect(!off.wanted);
     try std.testing.expectError(error.BadAddress, parse(a, "{\"speaker\": {\"address\": \"\"}}"));
     try std.testing.expectError(error.MissingField, parse(a, "{}"));
+}
+
+test "a speaker that cannot be seen is shown as UNKNOWN" {
+    try std.testing.expect(std.mem.startsWith(u8, words(.unreachable_), "UNKNOWN"));
+    try std.testing.expect(std.mem.startsWith(u8, words(.unknown), "UNKNOWN"));
+    try std.testing.expectEqualStrings("connected", words(.connected));
 }

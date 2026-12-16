@@ -12,7 +12,7 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 2.1 | With the desired state set, a reachable bonded speaker is connected within 30 seconds; the loop is tested against a fake BlueZ | landed |
 | 2.2 | `kill -9` of the loop at any moment: the service restarts it and it converges with no saved state | todo |
 | 2.3 | Radio powered off and on: connected again within 60 seconds, unaided | todo |
-| 2.4 | An unreachable speaker causes bounded, backed-off retries and a visible UNKNOWN, never a tight loop or a false "connected" | todo |
+| 2.4 | An unreachable speaker causes bounded, backed-off retries and a visible UNKNOWN, never a tight loop or a false "connected" | landed |
 | 2.5 | Connecting the speaker never changes the box's default audio output | todo |
 | 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer | owner |
 | 2.7 | The hub rebooted: the same | owner |
