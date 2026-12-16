@@ -12,7 +12,8 @@ recorded. The first code
 lists the drops in a recording: `zig build btsnoop -- FILE...`. The connect
 loop is `zig-out/bin/goluboytooth DEVICES.json` after `zig build`; the file is
 `{"speaker": {"address": "..."}}`, and `"wanted": false` leaves the speaker alone. No service starts it
-yet, and it has not connected a real speaker yet.
+yet, and it has not connected a real speaker yet. `packaging/goluboytooth.service` is the user unit that
+restarts it on any exit; nothing installs it yet.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

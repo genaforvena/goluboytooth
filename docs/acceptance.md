@@ -10,7 +10,7 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 0.2 | The leak check of row 0.1 is rewritten in Zig with the same cases; the Python file and its tests are deleted; hook and CI run the Zig one | verified |
 | 1.2 | A report from at least 24 hours of the real speaker: each drop, its reason, how long it lasted, with no device address in the public text | todo |
 | 2.1 | With the desired state set, a reachable bonded speaker is connected within 30 seconds; the loop is tested against a fake BlueZ | verified |
-| 2.2 | `kill -9` of the loop at any moment: the service restarts it and it converges with no saved state | todo |
+| 2.2 | `kill -9` of the loop at any moment: the service restarts it and it converges with no saved state | landed |
 | 2.3 | Radio powered off and on: connected again within 60 seconds, unaided | todo |
 | 2.4 | An unreachable speaker causes bounded, backed-off retries and a visible UNKNOWN, never a tight loop or a false "connected" | verified |
 | 2.5 | Connecting the speaker never changes the box's default audio output | todo |

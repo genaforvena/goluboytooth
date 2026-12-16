@@ -1,0 +1,14 @@
+# User unit for the connect loop. The installer puts the site file where ExecStart says (not in git).
+# The loop holds no state, so any exit, kill -9 included, is restarted and converges again. Not installed or enabled here.
+[Unit]
+Description=Keep the house speaker connected (goluboytooth)
+Wants=bluetooth.target
+After=bluetooth.target
+
+[Service]
+ExecStart=%h/goluboytooth/zig-out/bin/goluboytooth %h/.config/goluboytooth/devices.json
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

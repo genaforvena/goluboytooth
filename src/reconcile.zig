@@ -81,6 +81,23 @@ const Fake = struct {
     instant: bool = false,
     reports: u32 = 0,
     last: ?Status = null,
+    /// Kill the loop just before its step number `kill_at` (observe, connect and sleep all count).
+    kill_at: ?u32 = null,
+    steps: u32 = 0,
+    dead: bool = false,
+
+    /// Counts one step of the loop. Once it is killed, the loop does nothing and the world is kept.
+    fn alive(f: *Fake) bool {
+        if (f.dead) return false;
+        if (f.kill_at) |k| {
+            if (f.steps == k) {
+                f.dead = true;
+                return false;
+            }
+        }
+        f.steps += 1;
+        return true;
+    }
 
     fn wanted(f: *Fake) !bool {
         if (f.unreadable) return error.NoFile;
@@ -95,12 +112,14 @@ const Fake = struct {
 
     /// Observations and connects are as slow as they are allowed to be.
     fn observe(f: *Fake) !Observed {
+        if (!f.alive()) return error.Killed;
         if (!f.instant) f.now += observe_s;
         if (f.broken) return error.NoBlueZ;
         return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.connected_at != null };
     }
 
     fn connect(f: *Fake) !void {
+        if (!f.alive()) return error.Killed;
         f.connects += 1;
         const started = f.now;
         if (!f.instant) f.now += connect_s;
@@ -110,6 +129,7 @@ const Fake = struct {
     }
 
     fn sleep(f: *Fake, seconds: u32) !void {
+        if (!f.alive()) return error.Stop;
         f.now += seconds;
         if (f.now >= f.stop_at) return error.Stop;
     }
@@ -132,6 +152,30 @@ test "a dropped link is brought back within 30 seconds by a loop started from no
     f.stop_at = dropped + 60;
     run(&f);
     try std.testing.expect(f.reported_at.? - dropped <= 30);
+}
+
+test "kill at any step, then a fresh loop from the same world converges within 30 seconds" {
+    // The world is what survives a kill: the speaker, its link and the clock. The loop's own state
+    // is dropped, as a restart by the service does.
+    for ([_]u32{ 0, 20 }) |reach| {
+        for (0..40) |kill| {
+            var f: Fake = .{ .reachable_at = reach, .kill_at = @intCast(kill) };
+            run(&f);
+            try std.testing.expect(f.dead);
+            var g = f;
+            g.dead = false;
+            g.kill_at = null;
+            g.steps = 0;
+            g.reported_at = null;
+            const restart = g.now;
+            g.stop_at = restart + 60;
+            run(&g);
+            // The speaker is reachable from the later of its arrival and the restart.
+            const from = @max(reach, restart);
+            try std.testing.expect(g.reported_at != null);
+            try std.testing.expect(g.reported_at.? - from <= 30);
+        }
+    }
 }
 
 test "a connected speaker is left alone" {
