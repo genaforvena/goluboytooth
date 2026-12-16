@@ -8,7 +8,8 @@ computers reach the devices over the network. Every connection is disposable: an
 killed, reset or switched off, and the system comes back without a human.
 
 **State:** just started. A Bose SoundLink Revolve is paired with a Linux box and its link is being
-recorded. No product code yet.
+recorded. The first code
+lists the drops in a recording: `zig build btsnoop -- FILE...`.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

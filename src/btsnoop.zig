@@ -1,0 +1,378 @@
+//! List connects and disconnects in a btsnoop capture: `zig build btsnoop -- FILE...`
+//!
+//! A btsnoop file has no end marker and no record count, so a file cut between two records cannot
+//! be told from a whole one. The output therefore only speaks for the span of the records read,
+//! and says UNKNOWN about everything after it. Exit 0: every byte decoded, nothing damaged (not
+//! "complete"). Exit 3: UNKNOWN (truncated, unknown format, lost or no packets, unreadable).
+//! Device addresses and keys are never printed.
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+
+const magic = "btsnoop\x00";
+const h4 = 1002;
+const monitor = 2001;
+const epoch_us: i64 = 0x00DC_DDB3_0F2F_8000; // btsnoop timestamp of 1970-01-01
+const last_us: i64 = 253_402_300_800 * 1_000_000 - 1; // end of year 9999
+
+const Kind = enum { connect, connect_failed, disconnect, controller_closed };
+
+pub const Event = struct {
+    /// Unix microseconds, UTC; null when the record's timestamp is nonsense.
+    time_us: ?i64,
+    kind: Kind,
+    handle: u16,
+    /// HCI error code; null where the controller gave none.
+    reason: ?u8 = null,
+    adapter: u16 = 0,
+};
+
+pub const Problem = enum {
+    not_btsnoop,
+    unknown_format,
+    truncated_header,
+    truncated_record,
+    recorder_dropped,
+    event_cut_short,
+    short_event,
+    bad_timestamp,
+    no_packets,
+
+    fn text(p: Problem) []const u8 {
+        return switch (p) {
+            .not_btsnoop => "not a btsnoop file",
+            .unknown_format => "unknown btsnoop version or datalink",
+            .truncated_header => "truncated record header",
+            .truncated_record => "truncated record",
+            .recorder_dropped => "the recorder dropped packets",
+            .event_cut_short => "event cut short by the recorder",
+            .short_event => "short HCI event",
+            .bad_timestamp => "bad timestamp",
+            .no_packets => "no HCI packets",
+        };
+    }
+};
+
+pub const Result = struct {
+    events: []const Event,
+    problems: std.EnumSet(Problem),
+    /// Times of the first and last whole record with a readable timestamp.
+    first_us: ?i64 = null,
+    final_us: ?i64 = null,
+};
+
+fn reasonName(code: u8) []const u8 {
+    return switch (code) {
+        0x04 => "page timeout",
+        0x05 => "authentication failure",
+        0x08 => "connection timeout (link lost)",
+        0x0B => "connection already exists",
+        0x10 => "connection accept timeout",
+        0x13 => "remote user terminated",
+        0x14 => "remote low resources",
+        0x15 => "remote powering off",
+        0x16 => "terminated by local host",
+        0x22 => "LL response timeout",
+        0x3E => "failed to be established",
+        else => "unnamed code",
+    };
+}
+
+const Found = struct { kind: Kind, handle: u16, reason: ?u8 = null };
+
+/// A connection event in an HCI event packet, or null for any other event.
+fn parseEvent(body: []const u8) error{Short}!?Found {
+    if (body.len < 2 or body.len < 2 + @as(usize, body[1])) return error.Short;
+    var code = body[0];
+    var params = body[2..][0..body[1]];
+    // LE connection complete and enhanced connection complete.
+    if (code == 0x3E and params.len > 0 and (params[0] == 0x01 or params[0] == 0x0A)) {
+        code = 0x03;
+        params = params[1..];
+    }
+    if (code != 0x03 and code != 0x05 and code != 0x2C) return null;
+    if (params.len < @as(usize, if (code == 0x05) 4 else 3)) return error.Short;
+    const status = params[0];
+    const handle = std.mem.readInt(u16, params[1..3], .little) & 0x0FFF;
+    if (code == 0x05) {
+        return if (status == 0) .{ .kind = .disconnect, .handle = handle, .reason = params[3] } else null;
+    }
+    if (status == 0) return .{ .kind = .connect, .handle = handle };
+    return .{ .kind = .connect_failed, .handle = handle, .reason = status };
+}
+
+/// Everything allocated comes from `arena`.
+pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
+    var problems: std.EnumSet(Problem) = .empty;
+    if (data.len < 16 or !std.mem.startsWith(u8, data, magic)) {
+        problems.insert(.not_btsnoop);
+        return .{ .events = &.{}, .problems = problems };
+    }
+    const version = std.mem.readInt(u32, data[8..12], .big);
+    const datalink = std.mem.readInt(u32, data[12..16], .big);
+    if (version != 1 or (datalink != h4 and datalink != monitor)) {
+        problems.insert(.unknown_format);
+        return .{ .events = &.{}, .problems = problems };
+    }
+
+    var events: std.ArrayList(Event) = .empty;
+    var open: std.ArrayList(struct { adapter: u16, handle: u16 }) = .empty;
+    var result: Result = .{ .events = &.{}, .problems = problems };
+    var rest = data[16..];
+    var packets: usize = 0;
+    while (rest.len > 0) {
+        if (rest.len < 24) {
+            result.problems.insert(.truncated_header);
+            break;
+        }
+        const original = std.mem.readInt(u32, rest[0..4], .big);
+        const length = std.mem.readInt(u32, rest[4..8], .big);
+        const flags = std.mem.readInt(u32, rest[8..12], .big);
+        const drops = std.mem.readInt(u32, rest[12..16], .big);
+        const stamp = std.mem.readInt(i64, rest[16..24], .big);
+        rest = rest[24..];
+        if (length > rest.len) {
+            result.problems.insert(.truncated_record);
+            break;
+        }
+        const packet = rest[0..length];
+        rest = rest[length..];
+
+        var time_us: ?i64 = std.math.sub(i64, stamp, epoch_us) catch null;
+        if (time_us) |t| if (t < 0 or t > last_us) {
+            time_us = null;
+        };
+        if (time_us) |t| {
+            if (result.first_us == null) result.first_us = t;
+            result.final_us = t;
+        } else result.problems.insert(.bad_timestamp);
+        if (drops != 0) result.problems.insert(.recorder_dropped);
+
+        var adapter: u16 = 0;
+        var body: ?[]const u8 = null;
+        if (datalink == monitor) {
+            adapter = @intCast(flags >> 16);
+            const opcode: u16 = @truncate(flags);
+            switch (opcode) {
+                // Controller deleted or closed: its links die and no disconnect event is sent.
+                1, 9 => {
+                    var i: usize = 0;
+                    while (i < open.items.len) {
+                        if (open.items[i].adapter != adapter) {
+                            i += 1;
+                            continue;
+                        }
+                        const gone = open.orderedRemove(i);
+                        try events.append(arena, .{ .time_us = time_us, .kind = .controller_closed, .handle = gone.handle, .adapter = adapter });
+                    }
+                },
+                2...7 => {
+                    packets += 1;
+                    if (opcode == 3) body = packet;
+                },
+                else => {},
+            }
+        } else {
+            packets += 1;
+            if (packet.len > 0 and packet[0] == 0x04) body = packet[1..];
+        }
+        const event_body = body orelse continue;
+        if (original > length) result.problems.insert(.event_cut_short);
+        const found = (parseEvent(event_body) catch {
+            result.problems.insert(.short_event);
+            continue;
+        }) orelse continue;
+        try events.append(arena, .{ .time_us = time_us, .kind = found.kind, .handle = found.handle, .reason = found.reason, .adapter = adapter });
+        if (found.kind == .connect_failed) continue;
+        for (open.items, 0..) |link, i| {
+            if (link.adapter == adapter and link.handle == found.handle) {
+                _ = open.orderedRemove(i);
+                break;
+            }
+        }
+        if (found.kind == .connect) try open.append(arena, .{ .adapter = adapter, .handle = found.handle });
+    }
+    if (packets == 0) result.problems.insert(.no_packets);
+    result.events = events.items;
+    return result;
+}
+
+fn writeTime(w: *Writer, time_us: ?i64) Writer.Error!void {
+    const t: u64 = @intCast(time_us orelse return w.writeAll("time-unknown"));
+    const seconds: std.time.epoch.EpochSeconds = .{ .secs = t / 1_000_000 };
+    const year_day = seconds.getEpochDay().calculateYearDay();
+    const month_day = year_day.calculateMonthDay();
+    const day = seconds.getDaySeconds();
+    try w.print("{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}.{d:0>3}Z", .{
+        year_day.year,         month_day.month.numeric(), @as(u32, month_day.day_index) + 1,
+        day.getHoursIntoDay(), day.getMinutesIntoHour(),  day.getSecondsIntoMinute(),
+        t % 1_000_000 / 1000,
+    });
+}
+
+/// Print one file's events and what they cover. Returns false when the file is damaged.
+pub fn report(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
+    for (result.events) |e| {
+        try writeTime(w, e.time_us);
+        try w.writeByte(' ');
+        for (@tagName(e.kind)) |c| try w.writeByte(if (c == '_') '-' else c);
+        try w.print(" handle={d}", .{e.handle});
+        if (e.reason) |r| try w.print(" reason=0x{x:0>2} ({s})", .{ r, reasonName(r) });
+        try w.writeByte('\n');
+    }
+    var problems = result.problems;
+    const clean = problems.count() == 0;
+    if (!clean) {
+        try w.print("UNKNOWN {s}: ", .{name});
+        var iterator = problems.iterator();
+        var separator: []const u8 = "";
+        while (iterator.next()) |p| {
+            try w.print("{s}{s}", .{ separator, p.text() });
+            separator = "; ";
+        }
+        try w.writeByte('\n');
+    }
+    if (result.final_us != null) {
+        try w.print("{s}: {d} link events in records from ", .{ name, result.events.len });
+        try writeTime(w, result.first_us);
+        try w.writeAll(" to ");
+        try writeTime(w, result.final_us);
+        try w.writeAll("; UNKNOWN after that (btsnoop has no end marker)\n");
+    }
+    return clean;
+}
+
+pub fn main(init: std.process.Init) !u8 {
+    const arena = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(arena);
+    var buffer: [4096]u8 = undefined;
+    var file_writer: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
+    const w = &file_writer.interface;
+    var status: u8 = 0;
+    if (args.len < 2) {
+        try w.writeAll("usage: btsnoop FILE...\n");
+        status = 3;
+    }
+    for (args[@min(args.len, 1)..]) |path| {
+        const name = std.fs.path.basename(path);
+        if (std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 30))) |data| {
+            if (!try report(w, name, try decode(arena, data))) status = 3;
+        } else |err| {
+            try w.print("UNKNOWN {s}: unreadable: {t}\n", .{ name, err });
+            status = 3;
+        }
+    }
+    try w.flush();
+    return status;
+}
+
+// Tests: synthetic captures only.
+
+const testing = std.testing;
+
+fn record(comptime flags: u32, comptime packet: []const u8, comptime second: i64, comptime drops: u32) *const [24 + packet.len]u8 {
+    return comptime blk: {
+        var head: [24]u8 = undefined;
+        std.mem.writeInt(u32, head[0..4], packet.len, .big);
+        std.mem.writeInt(u32, head[4..8], packet.len, .big);
+        std.mem.writeInt(u32, head[8..12], flags, .big);
+        std.mem.writeInt(u32, head[12..16], drops, .big);
+        std.mem.writeInt(i64, head[16..24], epoch_us + second * 1_000_000, .big);
+        break :blk &(head ++ packet[0..packet.len].*);
+    };
+}
+
+const monitor_header = magic ++ "\x00\x00\x00\x01\x00\x00\x07\xd1";
+const h4_header = magic ++ "\x00\x00\x00\x01\x00\x00\x03\xea";
+const nul: [15]u8 = @splat(0);
+
+const connect_event = "\x03\x0b\x00\x0b\x00" ++ nul[0..6] ++ "\x01\x00";
+const disconnect_event = "\x05\x04\x00\x0b\x00\x08";
+const failed_event = "\x03\x0b\x04\x00\x00" ++ nul[0..6] ++ "\x01\x00";
+
+fn expectReport(data: []const u8, clean: bool, expected: []const u8) !void {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [1024]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    try testing.expectEqual(clean, try report(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expectEqualStrings(expected, w.buffered());
+}
+
+test "lists connects, disconnects and failures" {
+    try expectReport(
+        monitor_header ++ record(3, connect_event, 1, 0) ++ record(3, disconnect_event, 2, 0) ++ record(3, failed_event, 3, 0),
+        true,
+        \\1970-01-01T00:00:01.000Z connect handle=11
+        \\1970-01-01T00:00:02.000Z disconnect handle=11 reason=0x08 (connection timeout (link lost))
+        \\1970-01-01T00:00:03.000Z connect-failed handle=0 reason=0x04 (page timeout)
+        \\cap: 3 link events in records from 1970-01-01T00:00:01.000Z to 1970-01-01T00:00:03.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+        ,
+    );
+}
+
+test "a cut between records never reads as covering what was cut off" {
+    // The disconnect at second 9 is lost; the output must stop its claim at second 1.
+    try expectReport(monitor_header ++ record(3, connect_event, 1, 0), true,
+        \\1970-01-01T00:00:01.000Z connect handle=11
+        \\cap: 1 link events in records from 1970-01-01T00:00:01.000Z to 1970-01-01T00:00:01.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+    );
+}
+
+test "H4 and LE connection complete" {
+    const le = "\x04\x3e\x13\x01\x00\x40\x00" ++ nul[0..15];
+    try expectReport(h4_header ++ record(3, le, 0, 0), true,
+        \\1970-01-01T00:00:00.000Z connect handle=64
+        \\cap: 1 link events in records from 1970-01-01T00:00:00.000Z to 1970-01-01T00:00:00.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+    );
+}
+
+test "a closing controller ends its open links" {
+    try expectReport(monitor_header ++ record(3, connect_event, 1, 0) ++ record(9, "", 5, 0), true,
+        \\1970-01-01T00:00:01.000Z connect handle=11
+        \\1970-01-01T00:00:05.000Z controller-closed handle=11
+        \\cap: 2 link events in records from 1970-01-01T00:00:01.000Z to 1970-01-01T00:00:05.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+    );
+}
+
+test "truncated, unknown, empty and lossy files are never clean" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const whole = monitor_header ++ record(3, connect_event, 1, 0) ++ record(3, disconnect_event, 2, 0);
+    const cases = [_]struct { []const u8, Problem }{
+        .{ "", .not_btsnoop },
+        .{ "hello", .not_btsnoop },
+        .{ magic ++ "\x00\x00\x00\x01\x00\x00\x27\x0f", .unknown_format },
+        .{ monitor_header, .no_packets },
+        .{ whole[0 .. whole.len - 3], .truncated_record },
+        .{ whole ++ nul[0..5], .truncated_header },
+        .{ monitor_header ++ record(3, connect_event, 1, 2), .recorder_dropped },
+        .{ monitor_header ++ record(3, connect_event[0..5], 1, 0), .short_event },
+        .{ monitor_header ++ record(3, connect_event, -1, 0), .bad_timestamp },
+    };
+    for (cases) |case| {
+        const result = try decode(arena.allocator(), case[0]);
+        try testing.expect(result.problems.contains(case[1]));
+    }
+}
+
+test "any damaged or cut input decodes without crashing" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const whole = monitor_header ++ record(3, connect_event, 1, 0) ++ record(3, disconnect_event, 2, 0);
+    var copy = whole[0..whole.len].*;
+    var buffer: [2048]u8 = undefined;
+    for (0..copy.len) |i| {
+        for ([_]u8{ 0x00, 0x01, 0x7f, 0x80, 0xff }) |byte| {
+            copy = whole[0..whole.len].*;
+            copy[i] = byte;
+            var w: Writer = .fixed(&buffer);
+            _ = try report(&w, "cap", try decode(arena.allocator(), &copy));
+        }
+        _ = try decode(arena.allocator(), whole[0..i]);
+    }
+}

@@ -3,6 +3,15 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
+    const btsnoop = b.addExecutable(.{ .name = "btsnoop", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/btsnoop.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) });
+    b.installArtifact(btsnoop);
+    const run = b.addRunArtifact(btsnoop);
+    run.addPassthruArgs();
+    b.step("btsnoop", "List the connects and disconnects in captures").dependOn(&run.step);
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
