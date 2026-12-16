@@ -173,6 +173,9 @@ pub const Bridge = struct {
     /// Frame index the speaker is about to hear next; only `drain` moves it.
     next_seq: u64 = 0,
     played: bool = false,
+    /// A drain found the ring empty and emitted underrun silence: the current sender stream has
+    /// gone quiet. A datagram at seq 0 then starts a fresh stream (a restarted sender).
+    starved: bool = false,
     /// Tail of a frame already removed from the ring but not yet handed to a non-frame-aligned
     /// `drain` caller. Keeps the ring and sequence indices frame-aligned.
     carry: [channels * 2]u8 = undefined,
@@ -243,6 +246,18 @@ pub const Bridge = struct {
             b.stats.ignored += 1;
             b.stats.dropped += payload.len;
             return;
+        }
+        if (b.played and b.starved and seq == 0 and
+            (b.next_seq != 0 or b.ring_end_seq != 0 or b.base_seq != null))
+        {
+            // Quiet gap after the ring emptied: a sender restarted its stream at 0. Keep
+            // duplicate/late rejection inside a live stream; only reset once playout starved.
+            b.next_seq = 0;
+            b.ring_end_seq = 0;
+            b.base_seq = null;
+            b.zeros.clearRetainingCapacity();
+            b.zeros_count = 0;
+            for (&b.pending) |*slot| slot.used = false;
         }
         if (!b.have_audio) {
             b.have_audio = true;
@@ -462,6 +477,7 @@ pub const Bridge = struct {
                 slot.seq = seq;
                 slot.len = payload.len;
                 @memcpy(slot.data[0..payload.len], payload);
+                b.starved = false;
                 return true;
             }
         }
@@ -506,6 +522,7 @@ pub const Bridge = struct {
 
     fn appendRing(b: *Bridge, seq: u64, payload: []const u8) void {
         if (payload.len == 0) return;
+        b.starved = false;
         if (b.ring.len == 0) b.base_seq = seq;
         const dropped = b.ring.push(payload);
         b.stats.dropped += dropped;
@@ -650,6 +667,7 @@ pub const Bridge = struct {
             // Underrun: finish the requested chunk and any partial frame with counted silence.
             // Do not advance `next_seq`: there is no evidence of a lost datagram, and a sender
             // pause must not burn frame numbers the sender will use when it resumes.
+            if (b.have_audio) b.starved = true;
             const take_bytes = need_frames * fb;
             const deliver = remaining;
             @memset(out[filled..][0..deliver], 0);
@@ -783,6 +801,10 @@ pub const UdpServer = struct {
                     const flush_len = @min(bridge.ring.len - bridge.ring.len % frame_bytes, chunk.len);
                     _ = bridge.drain(chunk[0..flush_len]);
                     @memset(chunk[flush_len..], 0);
+                } else if (bridge.played) {
+                    // Playout already started and the ring is empty: a drain records the quiet
+                    // gap so a restarted sender's seq 0 stream is accepted.
+                    _ = bridge.drain(&chunk);
                 } else {
                     @memset(&chunk, 0);
                 }
@@ -1075,6 +1097,31 @@ test "duplicate and late datagrams do not corrupt what is heard" {
     _ = bridge.drain(&chunk);
     try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
     try std.testing.expect(bridge.stats.ignored >= 1);
+}
+
+test "restarted sender starting at seq 0 plays after a quiet gap" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    // First clip: frames 0..960 with fill 0.
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
+    // Quiet gap: receiver drains underrun silence.
+    _ = bridge.drain(&chunk);
+    for (&chunk) |b| try std.testing.expectEqual(@as(u8, 0), b);
+    // A restarted sender starts again at seq 0; its audio must play, not be ignored.
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 1));
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 1));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 1), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 481), frameAt(&chunk, 0));
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
 test "out-of-order datagrams play in sequence order, holes filled with silence" {
@@ -1691,6 +1738,59 @@ test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datag
         } else try std.testing.expectEqual(@as(u8, 0), byte);
     }
     try std.testing.expectEqual(@as(usize, 76800), count);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "prebuffer: two sequential restarted sender clips both play" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48002) };
+    var sink_buf: [512 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    var clip_a: [1920]u8 = undefined;
+    @memset(&clip_a, 'A');
+    var clip_b: [1920]u8 = undefined;
+    @memset(&clip_b, 'B');
+    var reader_a: Io.Reader = .fixed(&clip_a);
+    try sendStream(io, &sender, &addr, &reader_a);
+    try io.sleep(.fromMilliseconds(200), .awake);
+    var reader_b: Io.Reader = .fixed(&clip_b);
+    try sendStream(io, &sender, &addr, &reader_b);
+    try io.sleep(.fromMilliseconds(300), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    var a_count: usize = 0;
+    var b_count: usize = 0;
+    for (heard) |byte| {
+        if (byte == 'A') {
+            a_count += 1;
+        } else if (byte == 'B') {
+            b_count += 1;
+        } else try std.testing.expectEqual(@as(u8, 0), byte);
+    }
+    try std.testing.expectEqual(@as(usize, 1920), a_count);
+    try std.testing.expectEqual(@as(usize, 1920), b_count);
     try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
