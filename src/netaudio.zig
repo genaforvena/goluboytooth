@@ -64,18 +64,14 @@ pub const Ring = struct {
         return r.buf.len;
     }
 
-    /// Append `data`, dropping the oldest bytes when full. Returns bytes dropped from the front.
-    pub fn push(r: *Ring, data: []const u8) usize {
+    pub fn push(r: *Ring, data_in: []const u8) usize {
         var dropped: usize = 0;
+        var data = data_in;
         if (data.len > r.buf.len) {
-            const excess = data.len - r.buf.len;
-            dropped += r.discard(excess);
-            dropped += excess - (r.buf.len - r.len); // part that never entered
-            // Only the last capacity bytes of `data` can be held.
-            return dropped + r.push(data[excess..]);
+            dropped += data.len - r.buf.len;
+            data = data[data.len - r.buf.len ..];
         }
-        const room = r.buf.len - r.len;
-        if (data.len > room) dropped = r.discard(data.len - room);
+        if (r.len + data.len > r.buf.len) dropped += r.discard(r.len + data.len - r.buf.len);
         const first = @min(data.len, r.buf.len - r.head);
         @memcpy(r.buf[r.head..][0..first], data[0..first]);
         @memcpy(r.buf[0..][0 .. data.len - first], data[first..]);
@@ -84,6 +80,24 @@ pub const Ring = struct {
         return dropped;
     }
 
+    /// Prepend bytes before the current contents. False (nothing changed) if they do not fit.
+    pub fn prepend(r: *Ring, data: []const u8) bool {
+        if (data.len > r.buf.len - r.len) return false;
+        if (data.len == 0) return true;
+        r.tail = (r.tail + r.buf.len - data.len) % r.buf.len;
+        const first = @min(data.len, r.buf.len - r.tail);
+        @memcpy(r.buf[r.tail..][0..first], data[0..first]);
+        @memcpy(r.buf[0..][0 .. data.len - first], data[first..]);
+        r.len += data.len;
+        return true;
+    }
+
+    pub fn overwrite(r: *Ring, offset: usize, data: []const u8) void {
+        const start = (r.tail + offset) % r.buf.len;
+        const first = @min(data.len, r.buf.len - start);
+        @memcpy(r.buf[start..][0..first], data[0..first]);
+        @memcpy(r.buf[0..][0 .. data.len - first], data[first..]);
+    }
     /// Drop the oldest `n` bytes (clamped to what is held); returns how many were dropped.
     pub fn discard(r: *Ring, n: usize) usize {
         const d = @min(n, r.len);
@@ -137,6 +151,8 @@ pub const Bridge = struct {
     /// Frame index the speaker is about to hear next; only `drain` moves it.
     next_seq: u64 = 0,
     played: bool = false,
+    zero_lo: u64 = 0,
+    zero_hi: u64 = 0,
     pending: [32]Pending = undefined,
     stats: Stats = .{},
 
@@ -168,11 +184,22 @@ pub const Bridge = struct {
         b.ingest(d.seq, d.payload);
     }
 
+    fn satAdd(a: u64, b: u64) u64 {
+        return if (b > std.math.maxInt(u64) - a) std.math.maxInt(u64) else a + b;
+    }
+
     pub fn ingest(b: *Bridge, seq_in: u64, payload_in: []const u8) void {
         var seq = seq_in;
         var payload = payload_in;
-        if (payload.len % (channels * 2) != 0 or payload.len == 0) {
+        if (payload.len % (channels * 2) != 0 or payload.len == 0 or payload.len > max_payload) {
             b.stats.ignored += 1;
+            b.stats.dropped += payload.len;
+            return;
+        }
+        const frames: u64 = @intCast(payload.len / (channels * 2));
+        if (frames > std.math.maxInt(u64) - seq) {
+            b.stats.ignored += 1;
+            b.stats.dropped += payload.len;
             return;
         }
         if (!b.have_audio) {
@@ -181,19 +208,68 @@ pub const Bridge = struct {
             b.ring_end_seq = seq;
             b.base_seq = seq;
         } else if (!b.played and seq < b.next_seq) {
-            // Nothing heard yet: earlier audio rewinds the head; buffered later audio follows it.
-            const shift = b.next_seq - seq;
             if (b.ring.len > 0) {
-                // Later audio is already in the ring past where this belongs: hold it pending
-                // and let drain's hole logic place silence is wrong here — instead, since
-                // nothing has played, rebuild order by moving ring audio to pending.
-                b.rewindRing(shift);
+                const base = b.base_seq orelse b.next_seq;
+                const end = satAdd(seq, frames);
+                if (end <= base) {
+                    const gap_frames = base - end;
+                    const cap_frames: u64 = @intCast(b.ring.capacity() / (channels * 2));
+                    if (gap_frames > cap_frames) {
+                        b.stats.dropped += b.ring.discard(b.ring.len);
+                        b.zero_lo = b.zero_hi;
+                        b.base_seq = seq;
+                        b.next_seq = seq;
+                        b.ring_end_seq = seq;
+                        b.appendRing(seq, payload);
+                        return;
+                    }
+                    const total: usize = @intCast((frames + gap_frames) * channels * 2);
+                    var zeros: [max_payload]u8 = undefined;
+                    @memset(&zeros, 0);
+                    if (total > b.ring.capacity() - b.ring.len) {
+                        const need = total - (b.ring.capacity() - b.ring.len);
+                        b.stats.dropped += b.ring.discard(need);
+                    }
+                    const gap_bytes: usize = @intCast(gap_frames * channels * 2);
+                    if (gap_bytes > 0) _ = b.ring.prepend(zeros[0..gap_bytes]);
+                    if (!b.ring.prepend(payload)) {
+                        b.stats.dropped += payload.len;
+                        b.stats.ignored += 1;
+                        return;
+                    }
+                    b.zero_lo = end;
+                    b.zero_hi = base;
+                    b.base_seq = seq;
+                    b.next_seq = seq;
+                    return;
+                }
+                if (seq < base) {
+                    const trim: usize = @intCast((base - seq) * channels * 2);
+                    if (trim >= payload.len) {
+                        b.next_seq = seq;
+                        return;
+                    }
+                    const rest = payload[trim..];
+                    if (!b.ring.prepend(rest)) {
+                        const need = rest.len - (b.ring.capacity() - b.ring.len);
+                        b.stats.dropped += b.ring.discard(need);
+                        if (!b.ring.prepend(rest)) {
+                            b.stats.dropped += rest.len;
+                            b.stats.ignored += 1;
+                            return;
+                        }
+                    }
+                    b.base_seq = seq;
+                    b.next_seq = seq;
+                    return;
+                }
             }
-            b.next_seq = seq;
-            b.base_seq = seq;
+            if (b.ring.len == 0) {
+                b.next_seq = seq;
+                if (b.ring_end_seq == seq) b.base_seq = seq;
+            }
         }
-        const frames: u64 = @intCast(payload.len / (channels * 2));
-        if (seq + frames <= b.next_seq) {
+        if (satAdd(seq, frames) <= b.next_seq) {
             b.stats.ignored += 1;
             return;
         }
@@ -202,9 +278,35 @@ pub const Bridge = struct {
             payload = payload[trim..];
             seq = b.next_seq;
         }
-        const end_after: u64 = seq + @as(u64, @intCast(payload.len / (channels * 2)));
+        if (b.zero_hi > b.zero_lo and b.base_seq != null and seq < b.zero_hi and satAdd(seq, @intCast(payload.len / (channels * 2))) > b.zero_lo) {
+            const base_z = b.base_seq.?;
+            const p_end = satAdd(seq, @intCast(payload.len / (channels * 2)));
+            const o_lo = @max(seq, b.zero_lo);
+            const o_hi = @min(p_end, b.zero_hi);
+            if (o_hi > o_lo and o_lo >= base_z) {
+                const off: usize = @intCast((o_lo - base_z) * channels * 2);
+                const p_off: usize = @intCast((o_lo - seq) * channels * 2);
+                const p_len: usize = @intCast((o_hi - o_lo) * channels * 2);
+                b.ring.overwrite(off, payload[p_off..][0..p_len]);
+                if (o_lo == b.zero_lo and o_hi == b.zero_hi) {
+                    b.zero_lo = o_hi;
+                } else if (o_lo == b.zero_lo) {
+                    b.zero_lo = o_hi;
+                } else {
+                    b.zero_hi = o_lo;
+                }
+            }
+            if (p_end <= b.ring_end_seq) return;
+            const trim2: usize = @intCast((b.ring_end_seq - seq) * channels * 2);
+            if (trim2 >= payload.len) return;
+            b.appendRing(b.ring_end_seq, payload[trim2..]);
+            b.flushPending();
+            return;
+        }
+        const now_frames: u64 = @intCast(payload.len / (channels * 2));
+        const end_after: u64 = satAdd(seq, now_frames);
         if (end_after <= b.ring_end_seq and b.ring.len > 0) {
-            b.stats.ignored += 1; // already buffered
+            b.stats.ignored += 1;
             return;
         }
         if (seq == b.ring_end_seq) {
@@ -213,7 +315,6 @@ pub const Bridge = struct {
             return;
         }
         if (seq < b.ring_end_seq) {
-            // Overlaps the buffered tail: keep only the part past the end.
             const trim: usize = @intCast((b.ring_end_seq - seq) * channels * 2);
             if (trim >= payload.len) {
                 b.stats.ignored += 1;
@@ -223,82 +324,102 @@ pub const Bridge = struct {
             b.flushPending();
             return;
         }
-        // Ahead of everything buffered: reorder window.
-        for (&b.pending) |*slot| {
-            if (slot.used and slot.seq == seq) {
-                b.stats.ignored += 1;
-                return;
-            }
-        }
+        if (!b.storePending(seq, payload)) b.stats.ignored += 1;
+    }
+
+    fn storeSegment(b: *Bridge, seq: u64, payload: []const u8) bool {
         for (&b.pending) |*slot| {
             if (!slot.used) {
                 slot.used = true;
                 slot.seq = seq;
                 slot.len = payload.len;
                 @memcpy(slot.data[0..payload.len], payload);
-                return;
+                return true;
             }
         }
         b.stats.dropped += payload.len;
-        b.stats.ignored += 1;
+        return false;
     }
 
-    /// Nothing has played yet and earlier audio arrived: move the ring's contents into the
-    /// reorder window so the earlier datagram can be appended first and order restored by
-    /// `flushPending` at drain time. Only used before first playout.
-    fn rewindRing(b: *Bridge, shift_frames: u64) void {
-        const head = b.base_seq.?;
-        var tmp: [max_payload]u8 = undefined;
-        _ = &tmp;
-        // Ring may hold more than one datagram; spill frame-chunks (<= max_payload) to pending.
-        while (b.ring.len > 0) {
-            const chunk_len = @min(b.ring.len, max_payload);
-            const start_seq = b.base_seq.?;
-            var placed = false;
+    /// Store the parts of [seq, seq+payload) not already pending, segment by segment.
+    fn storePending(b: *Bridge, seq_in: u64, payload_in: []const u8) bool {
+        var seq = seq_in;
+        var payload = payload_in;
+        var stored_any = false;
+        while (payload.len > 0) {
+            var advanced = false;
             for (&b.pending) |*slot| {
-                if (slot.used) continue;
-                _ = b.ring.peek(slot.data[0..chunk_len]);
-                slot.used = true;
-                slot.seq = start_seq;
-                slot.len = chunk_len;
-                placed = true;
+                if (!slot.used) continue;
+                const s_end = satAdd(slot.seq, @intCast(slot.len / (channels * 2)));
+                const c_end = satAdd(seq, @intCast(payload.len / (channels * 2)));
+                if (c_end <= slot.seq or seq >= s_end) continue;
+                if (seq < slot.seq) {
+                    const pre_bytes = @as(usize, @intCast(slot.seq - seq)) * channels * 2;
+                    stored_any = b.storeSegment(seq, payload[0..pre_bytes]) or stored_any;
+                    payload = payload[pre_bytes..];
+                    seq = slot.seq;
+                } else {
+                    const trim = @as(usize, @intCast(s_end - seq)) * channels * 2;
+                    if (trim >= payload.len) {
+                        payload = &.{};
+                    } else {
+                        payload = payload[trim..];
+                        seq = s_end;
+                    }
+                }
+                advanced = true;
                 break;
             }
-            if (!placed) break; // window full: leave the rest (counted nowhere; unreachable in tests)
-            b.ring.pop(chunk_len);
-            if (b.base_seq) |base| b.base_seq = base + chunk_len / (channels * 2);
+            if (!advanced) break;
         }
-        b.ring_end_seq = head - shift_frames; // where the earlier datagram will append
+        if (payload.len > 0) stored_any = b.storeSegment(seq, payload) or stored_any;
+        return stored_any;
     }
 
     fn appendRing(b: *Bridge, seq: u64, payload: []const u8) void {
+        if (payload.len == 0) return;
         if (b.ring.len == 0) b.base_seq = seq;
         const dropped = b.ring.push(payload);
         b.stats.dropped += dropped;
         if (dropped > 0) {
-            if (b.base_seq) |base| b.base_seq = base + dropped / (channels * 2);
+            if (b.base_seq) |base| b.base_seq = satAdd(base, @intCast(dropped / (channels * 2)));
         }
-        b.ring_end_seq = seq + @as(u64, @intCast(payload.len / (channels * 2)));
+        b.ring_end_seq = satAdd(seq, @intCast(payload.len / (channels * 2)));
     }
 
     fn flushPending(b: *Bridge) void {
         while (true) {
             var flushed = false;
-            for (&b.pending) |*slot| {
+            var idx: usize = 0;
+            while (idx < b.pending.len) : (idx += 1) {
+                const slot = &b.pending[idx];
                 if (!slot.used) continue;
-                const frames: u64 = @intCast(slot.len / (channels * 2));
-                if (slot.seq + frames <= b.ring_end_seq) {
+                const s_end = satAdd(slot.seq, @intCast(slot.len / (channels * 2)));
+                if (s_end <= b.ring_end_seq) {
                     slot.used = false;
+                    flushed = true;
                     continue;
                 }
-                if (slot.seq != b.ring_end_seq) continue;
-                const seq = slot.seq;
-                const data_len = slot.len;
-                var data_copy: [max_payload]u8 = undefined;
-                @memcpy(data_copy[0..data_len], slot.data[0..data_len]);
-                slot.used = false;
-                b.appendRing(seq, data_copy[0..data_len]);
-                flushed = true;
+                if (slot.seq < b.ring_end_seq) {
+                    const trim: usize = @as(usize, @intCast(b.ring_end_seq - slot.seq)) * channels * 2;
+                    var copy: [max_payload]u8 = undefined;
+                    const keep_len = slot.len - trim;
+                    @memcpy(copy[0..keep_len], slot.data[trim..][0..keep_len]);
+                    const new_seq = b.ring_end_seq;
+                    slot.used = false;
+                    b.appendRing(new_seq, copy[0..keep_len]);
+                    flushed = true;
+                } else if (slot.seq == b.ring_end_seq) {
+                    const seq = slot.seq;
+                    var copy: [max_payload]u8 = undefined;
+                    @memcpy(copy[0..slot.len], slot.data[0..slot.len]);
+                    const ln = slot.len;
+                    slot.used = false;
+                    b.appendRing(seq, copy[0..ln]);
+                    flushed = true;
+                } else {
+                    continue;
+                }
                 break;
             }
             if (!flushed) return;
@@ -339,18 +460,23 @@ pub const Bridge = struct {
                 continue;
             }
             if (b.earliestPending()) |seq| {
+                if (seq <= b.next_seq) {
+                    b.appendPendingAt(seq);
+                    b.flushPending();
+                    continue;
+                }
                 const hole_frames = seq - b.next_seq;
-                const hole_bytes: usize = @intCast(hole_frames * channels * 2);
-                const take = @min(hole_bytes, out.len - filled);
+                const take_frames: u64 = @min(hole_frames, @as(u64, @intCast((out.len - filled) / (channels * 2))));
+                const take: usize = @as(usize, @intCast(take_frames)) * channels * 2;
                 @memset(out[filled..][0..take], 0);
                 b.stats.silence += take;
-                if (take == hole_bytes) {
+                if (take_frames == hole_frames) {
                     b.stats.skipped_frames += hole_frames;
                     b.next_seq = seq;
                     b.appendPendingAt(seq);
                     b.flushPending();
                 } else {
-                    b.next_seq += take / (channels * 2);
+                    b.next_seq = satAdd(b.next_seq, take_frames);
                 }
                 filled += take;
                 continue;
@@ -368,10 +494,28 @@ pub const Bridge = struct {
     fn appendPendingAt(b: *Bridge, seq: u64) void {
         for (&b.pending) |*slot| {
             if (slot.used and slot.seq == seq) {
+                if (b.ring.len == 0 and b.ring_end_seq < slot.seq) {
+                    b.ring_end_seq = slot.seq;
+                    b.base_seq = slot.seq;
+                }
                 var data_copy: [max_payload]u8 = undefined;
                 @memcpy(data_copy[0..slot.len], slot.data[0..slot.len]);
+                const ln = slot.len;
                 slot.used = false;
-                b.appendRing(seq, data_copy[0..slot.len]);
+                b.appendRing(seq, data_copy[0..ln]);
+                return;
+            }
+        }
+        for (&b.pending) |*slot| {
+            if (!slot.used) continue;
+            const s_end = satAdd(slot.seq, @intCast(slot.len / (channels * 2)));
+            if (slot.seq <= seq and seq < s_end) {
+                const trim: usize = @as(usize, @intCast(seq - slot.seq)) * channels * 2;
+                var data_copy: [max_payload]u8 = undefined;
+                const keep_len = slot.len - trim;
+                @memcpy(data_copy[0..keep_len], slot.data[trim..][0..keep_len]);
+                slot.used = false;
+                b.appendRing(seq, data_copy[0..keep_len]);
                 return;
             }
         }
@@ -432,9 +576,12 @@ pub const UdpServer = struct {
                 _ = bridge.drain(&chunk);
                 try s.out.writeAll(&chunk);
                 try s.out.flush();
+                try s.io.sleep(.fromMilliseconds(s.chunk_s_ms), .awake);
             } else {
                 try s.io.sleep(.fromMilliseconds(s.chunk_s_ms), .awake);
             }
+            // pacing: one 20ms chunk per chunk_s_ms even when up, so a pipe/file sink sees
+            // audio at 1x, not a burst drain. Blocked pipe = natural backpressure.
         }
     }
 };
@@ -794,4 +941,64 @@ test "exactly buffer-capacity of audio during a gap loses nothing, one more data
     bridge.receiveDatagram(datagram(&wire, seq, 480, 0));
     try std.testing.expectEqual(@as(u64, 480 * channels * 2), bridge.stats.dropped);
     try std.testing.expectEqual(@as(usize, storage.len), bridge.ring.len);
+}
+
+test "breaker: partial-overlap pending does not panic and plays in order" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 960, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 1200, 480, 0)); // overlaps pending, odd chunking
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
+}
+
+test "breaker: pre-playout rewind with 100 chunks keeps frame 0" {
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    var seq: u64 = 480;
+    while (seq < 101 * 480) : (seq += 480) bridge.receiveDatagram(datagram(&wire, seq, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0)); // rewind after >32 in ring
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
+}
+
+test "breaker: Ring.push oversize dropped accounting is exact" {
+    var storage: [16]u8 = undefined;
+    var ring: Ring = .init(storage[0..]);
+    var eight: [8]u8 = undefined;
+    @memset(&eight, 9);
+    _ = ring.push(&eight);
+    var forty: [40]u8 = undefined;
+    @memset(&forty, 1);
+    const dropped = ring.push(&forty);
+    try std.testing.expectEqual(@as(usize, 32), dropped);
+    try std.testing.expectEqual(@as(usize, 16), ring.len);
+}
+
+test "breaker: ingest near u64 max and oversize payload do not panic" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var payload: [channels * 2]u8 = undefined;
+    @memset(&payload, 1);
+    bridge.ingest(std.math.maxInt(u64) - 10, &payload); // would overflow seq+frames
+    var big: [max_payload + channels * 2]u8 = undefined;
+    @memset(&big, 2);
+    bridge.ingest(100000, &big); // pub ingest beyond max_payload: ignored+counted, no memcpy panic
+    try std.testing.expect(bridge.stats.ignored >= 1);
+    // and a datagram that lands in pending with oversize payload via ingest after first audio
+    var bridge2: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    bridge2.receiveDatagram(datagram(&wire, 0, 480, 0));
+    bridge2.ingest(960, &big);
+    try std.testing.expect(bridge2.stats.dropped >= big.len or bridge2.stats.ignored >= 1);
 }
