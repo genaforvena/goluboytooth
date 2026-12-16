@@ -267,7 +267,7 @@ fn writePairing(w: *Writer, events: []const Event, index: usize, times_reliable:
         if (times_reliable) try span(w, opened, e.time_us) else try w.writeAll("unknown");
     }
     for (events[index + 1 ..]) |n| {
-        if (n.kind == .connect) {
+        if (n.adapter == e.adapter and n.kind == .connect) {
             try w.writeAll(" gap=");
             if (times_reliable) try span(w, e.time_us, n.time_us) else try w.writeAll("unknown");
             break;
@@ -345,9 +345,9 @@ fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Erro
 }
 
 pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
-    const reliable = !result.problems.contains(.time_reversed) and !result.problems.contains(.bad_timestamp);
-    try writeDropEvents(w, result, reliable);
     var problems = result.problems;
+    const reliable = problems.count() == 0;
+    try writeDropEvents(w, result, reliable);
     const clean = problems.count() == 0;
     if (!clean) {
         try w.print("UNKNOWN {s}: ", .{name});
@@ -435,7 +435,7 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
         if (r.final_us != null) prev_final = r.final_us;
     }
     const clean = problems.count() == 0 and !out_of_order;
-    const reliable = !problems.contains(.time_reversed) and !problems.contains(.bad_timestamp) and !out_of_order;
+    const reliable = problems.count() == 0 and !out_of_order;
     const combined: Result = .{ .events = events.items, .problems = .empty, .first_us = first_us, .final_us = final_us };
     try writeDropEvents(w, combined, reliable);
     if (out_of_order) try w.writeAll("UNKNOWN: files are not in time order; pairing and span are unreliable\n");
@@ -837,6 +837,27 @@ test "a connect with a bad timestamp is in the records, not missing" {
     const data2 = monitor_header ++ record(3, disconnect_event, 10, 0);
     try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), data2)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=unknown (its connect is not in these records)") != null);
+}
+test "definite spans vanish when packets were lost or cut, and gap stays on its adapter" {
+    // Breaker on 3fc9567: reliable only gated time_reversed/bad_timestamp, so
+    // recorder_dropped, event_cut_short and short_event still printed definite
+    // up=/gap= under UNKNOWN/exit 3 — a dropped disconnect+reconnect inside the
+    // span makes the paired up/gap invented, same class as the reversed fix.
+    // Also gap= took the next connect on any adapter.
+    const a1: u32 = (1 << 16) | 3;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const dropped = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, disconnect_event, 60, 1) ++ record(3, connect_event, 90, 0);
+    try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), dropped)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=unknown gap=unknown") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=1m00s") == null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "gap=30s") == null);
+    var w2: Writer = .fixed(&buffer);
+    const cross = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, disconnect_event, 10, 0) ++ record(a1, connect_event, 70, 0);
+    try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), cross)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "gap=") == null);
 }
 
 test "dropsReport survives mutated bytes" {
