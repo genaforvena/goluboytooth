@@ -55,12 +55,19 @@ pub const Problem = enum {
     }
 };
 
+pub const Close = struct { adapter: u16, time_us: ?i64, at: usize };
+
 pub const Result = struct {
     events: []const Event,
     problems: std.EnumSet(Problem),
     /// Times of the first and last whole record with a readable timestamp.
     first_us: ?i64 = null,
     final_us: ?i64 = null,
+    /// Controller closes (opcode 1/9) seen, in order. decode synthesizes a
+    /// controller-closed event only for links it opened itself, so a close that
+    /// kills a link opened in an earlier file is carried here for the combined
+    /// report to pair up.
+    closes: []const Close = &.{},
 };
 
 fn reasonName(code: u8) []const u8 {
@@ -119,6 +126,7 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
 
     var events: std.ArrayList(Event) = .empty;
     var open: std.ArrayList(struct { adapter: u16, handle: u16 }) = .empty;
+    var closes: std.ArrayList(Close) = .empty;
     var result: Result = .{ .events = &.{}, .problems = problems };
     var rest = data[16..];
     var packets: usize = 0;
@@ -158,6 +166,7 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
             switch (opcode) {
                 // Controller deleted or closed: its links die and no disconnect event is sent.
                 1, 9 => {
+                    try closes.append(arena, .{ .adapter = adapter, .time_us = time_us, .at = events.items.len });
                     var i: usize = 0;
                     while (i < open.items.len) {
                         if (open.items[i].adapter != adapter) {
@@ -196,6 +205,7 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
     }
     if (packets == 0) result.problems.insert(.no_packets);
     result.events = events.items;
+    result.closes = closes.items;
     return result;
 }
 
@@ -354,18 +364,66 @@ pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bo
 /// the whole report UNKNOWN (exit 3 via the caller), never a clean "no drops".
 pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8, results: []const Result) (Writer.Error || Allocator.Error)!bool {
     var events: std.ArrayList(Event) = .empty;
-    for (results) |r| try events.appendSlice(arena, r.events);
+    var offset: usize = 0;
+    for (results) |r| {
+        try events.appendSlice(arena, r.events);
+        // A controller close in this file killed links it may not have opened:
+        // decode only synthesized endings for its own open links. Pair any still-open
+        // link of that adapter, opened before this file, with an ending now.
+        for (r.closes) |close| {
+            var local: std.ArrayList(struct { adapter: u16, handle: u16 }) = .empty;
+            for (events.items[0 .. offset + close.at]) |e| {
+                switch (e.kind) {
+                    .connect => try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle }),
+                    .disconnect, .controller_closed => {
+                        for (local.items, 0..) |link, li| {
+                            if (link.adapter == e.adapter and link.handle == e.handle) {
+                                _ = local.orderedRemove(li);
+                                break;
+                            }
+                        }
+                    },
+                    .connect_failed => {},
+                }
+            }
+            var synthetic: std.ArrayList(Event) = .empty;
+            for (local.items) |link| {
+                if (link.adapter == close.adapter) {
+                    try synthetic.append(arena, .{ .time_us = close.time_us, .kind = .controller_closed, .handle = link.handle, .adapter = link.adapter });
+                }
+            }
+            if (synthetic.items.len > 0) {
+                const at = offset + close.at;
+                try events.insertSlice(arena, at, synthetic.items);
+                offset += synthetic.items.len;
+            }
+        }
+        offset += r.events.len;
+    }
     var first_us: ?i64 = null;
     var final_us: ?i64 = null;
     var problems: std.EnumSet(Problem) = .empty;
     for (results) |r| {
         problems = problems.unionWith(r.problems);
-        if (first_us == null and r.first_us != null) first_us = r.first_us;
-        if (r.final_us != null) final_us = r.final_us;
+        if (r.first_us) |t| first_us = if (first_us) |f| @min(f, t) else t;
+        if (r.final_us) |t| final_us = if (final_us) |f| @max(f, t) else t;
     }
-    const clean = problems.count() == 0;
+    // Files given out of time order cannot be paired honestly: consecutive files
+    // must not go backwards. Report it as UNKNOWN, never a clean reversed span.
+    var out_of_order = false;
+    var prev_final: ?i64 = null;
+    for (results) |r| {
+        if (prev_final) |pf| {
+            if (r.first_us) |t| if (t < pf) {
+                out_of_order = true;
+            };
+        }
+        if (r.final_us != null) prev_final = r.final_us;
+    }
+    const clean = problems.count() == 0 and !out_of_order;
     const combined: Result = .{ .events = events.items, .problems = .empty, .first_us = first_us, .final_us = final_us };
     try writeDropEvents(w, combined);
+    if (out_of_order) try w.writeAll("UNKNOWN: files are not in time order; pairing and span are unreliable\n");
     for (names, results) |name, r| {
         if (r.problems.count() != 0) {
             try w.print("UNKNOWN {s}: ", .{name});
@@ -624,6 +682,30 @@ test "drops over many files pairs across files and tallies once" {
     const bad = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b[0 .. data_b.len - 3]) };
     try testing.expect(!try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &bad));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN b: truncated record") != null);
+}
+test "drops over many files pairs a cross-file controller close, and flags reversed files" {
+    // Breaker, 2026-12-16: decode synthesizes controller-closed only for links it opened
+    // itself, so a close in file b killing a link from file a was lost: the a-link printed
+    // still-up up=3m00s and total drops was 0. Reversed file order printed a backwards
+    // combined span and still returned clean.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const alloc = arena.allocator();
+    const data_a = monitor_header ++ record(3, connect_event, 0, 0);
+    const data_b = monitor_header ++ record(9, "", 120, 0) ++ record(3, connect_event, 180, 0);
+    const results = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &results));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "00:02:00.000Z controller-closed handle=11 up=2m00s gap=1m00s") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "total: 2 links, 1 drops") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "00:00:00.000Z still-up handle=11") == null);
+    var w2: Writer = .fixed(&buffer);
+    const reversed = [_]Result{ try decode(alloc, data_b), try decode(alloc, data_a) };
+    try testing.expect(!try dropsReportFiles(alloc, &w2, &.{ "b", "a" }, &reversed));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN: files are not in time order") != null);
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:02:00.000Z to 1970-01-01T00:00:00.000Z") == null);
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:03:00.000Z") != null);
 }
 
 test "dropsReport survives mutated bytes" {
