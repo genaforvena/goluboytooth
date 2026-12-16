@@ -45,8 +45,8 @@ over silence, so the next datagram continues after the flushed bytes instead of 
 same holds after playout has started: an empty ring underruns with counted silence without moving
 the sequence, so a mid-stream sender pause longer than 60 ms keeps the audio sent after it.
 A separate sender that starts a new clip at sequence 0 after at least 20 ms of quiet also works
-even when the previous clip is still buffered: both play, the old clip first. Normal 1x pacing
-sends one datagram every 10 ms.
+even when the previous clip is still buffered: both play, the old clip first. The sender paces by
+bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
 ```sh
@@ -139,15 +139,16 @@ the client pipeline pointing at `127.0.0.1 47990`.
 6. Short link gap (row 4.1): while sending, switch the speaker off for a few seconds (less than
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
 7. Silent-stream experiment (row 3.1): does continuous silence stop the speaker's idle power-off?
-   The baseline capture shows `remote user terminated` drops with no audio after link-up times
-   from 5 s to 5 h 02 m. With the units started and the status `connected`, feed pure silence from
-   the hub to the audio service for longer than the longest baseline uptime (e.g. 8 hours; the
-   sender paces at the audio rate): `timeout 8h sh -c 'cat /dev/zero | zig-out/bin/netaudio send
-   127.0.0.1 47990'`. Then run `zig build drops -- .mishe-tauftauf/private/captures/*.btsnoop`
-   and compare the last link's uptime with the baseline. A link that stays up for the whole
-   silent window supports "yes"; a `0x13` drop during the stream shows silence does not prevent
-   idle power-off, and its uptime is the recorded answer. The stream is silent, plays only to the
-   speaker sink, and must leave the default sink unchanged.
+  The baseline capture shows `remote user terminated` drops with no audio after link-up times
+  from 5 s to 5 h 02 m. With the units started and the status `connected`, feed pure silence from
+  the hub to the audio service for longer than the longest baseline uptime (e.g. 8 hours; the
+  sender paces by bytes sent, so `cat /dev/zero` is paced at the audio rate):
+  `timeout 8h sh -c 'cat /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990'`. Then run
+  `zig build drops -- .mishe-tauftauf/private/captures/*.btsnoop` and compare the last link's
+  uptime with the baseline. A link that stays up for the whole silent window supports "yes"; a
+  `0x13` drop during the stream shows silence does not prevent idle power-off, and its uptime is
+  the recorded answer. The stream is silent, plays only to the speaker sink, and must leave the
+  default sink unchanged.
 
 Record each observation in `docs/acceptance.md` by the owner or breaker; rows 2.6, 2.7 and 2.8
 stay `owner` until a person performs them on the real speaker.
