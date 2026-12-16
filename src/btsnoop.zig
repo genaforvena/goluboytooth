@@ -16,6 +16,11 @@ const h4 = 1002;
 const monitor = 2001;
 const epoch_us: i64 = 0x00DC_DDB3_0F2F_8000; // btsnoop timestamp of 1970-01-01
 const last_us: i64 = 253_402_300_800 * 1_000_000 - 1; // end of year 9999
+/// Recorder timestamp acquisition jitter can put a non-link record (ACL data, a
+/// benign HCI event) microseconds before the previous record. Only sub-ms
+/// reversals of records that cannot change link state are tolerated; any
+/// reversal of a link event, and any larger reversal, stays UNKNOWN.
+const jitter_us: i64 = 1_000;
 
 const Kind = enum { connect, connect_failed, disconnect, controller_closed };
 
@@ -154,23 +159,19 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
         if (time_us) |t| if (t < 0 or t > last_us) {
             time_us = null;
         };
-        if (time_us) |t| {
-            if (result.first_us) |f| result.first_us = @min(f, t) else result.first_us = t;
-            if (result.final_us) |p| {
-                if (t < p) result.problems.insert(.time_reversed);
-                result.final_us = @max(p, t);
-            } else result.final_us = t;
-        } else result.problems.insert(.bad_timestamp);
+        if (time_us == null) result.problems.insert(.bad_timestamp);
         if (drops != 0) result.problems.insert(.recorder_dropped);
 
         var adapter: u16 = 0;
         var body: ?[]const u8 = null;
+        var link_event = false;
         if (datalink == monitor) {
             adapter = @intCast(flags >> 16);
             const opcode: u16 = @truncate(flags);
             switch (opcode) {
                 // Controller deleted or closed: its links die and no disconnect event is sent.
                 1, 9 => {
+                    link_event = true;
                     try closes.append(arena, .{ .adapter = adapter, .time_us = time_us, .at = events.items.len });
                     var i: usize = 0;
                     while (i < open.items.len) {
@@ -192,21 +193,32 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
             packets += 1;
             if (packet.len > 0 and packet[0] == 0x04) body = packet[1..];
         }
-        const event_body = body orelse continue;
-        if (original > length) result.problems.insert(.event_cut_short);
-        const found = (parseEvent(event_body) catch {
-            result.problems.insert(.short_event);
-            continue;
-        }) orelse continue;
-        try events.append(arena, .{ .time_us = time_us, .kind = found.kind, .handle = found.handle, .reason = found.reason, .adapter = adapter });
-        if (found.kind == .connect_failed) continue;
+        var found: ?Found = null;
+        if (body) |event_body| {
+            if (original > length) result.problems.insert(.event_cut_short);
+            found = parseEvent(event_body) catch blk: {
+                result.problems.insert(.short_event);
+                break :blk null;
+            };
+            if (found != null) link_event = true;
+        }
+        if (time_us) |t| {
+            if (result.first_us) |f| result.first_us = @min(f, t) else result.first_us = t;
+            if (result.final_us) |p| {
+                if (t < p and (link_event or p - t > jitter_us)) result.problems.insert(.time_reversed);
+                result.final_us = @max(p, t);
+            } else result.final_us = t;
+        }
+        const f = found orelse continue;
+        try events.append(arena, .{ .time_us = time_us, .kind = f.kind, .handle = f.handle, .reason = f.reason, .adapter = adapter });
+        if (f.kind == .connect_failed) continue;
         for (open.items, 0..) |link, i| {
-            if (link.adapter == adapter and link.handle == found.handle) {
+            if (link.adapter == adapter and link.handle == f.handle) {
                 _ = open.orderedRemove(i);
                 break;
             }
         }
-        if (found.kind == .connect) try open.append(arena, .{ .adapter = adapter, .handle = found.handle });
+        if (f.kind == .connect) try open.append(arena, .{ .adapter = adapter, .handle = f.handle });
     }
     if (packets == 0) result.problems.insert(.no_packets);
     result.events = events.items;
@@ -571,13 +583,17 @@ pub fn main(init: std.process.Init) !u8 {
 const testing = std.testing;
 
 fn record(comptime flags: u32, comptime packet: []const u8, comptime second: i64, comptime drops: u32) *const [24 + packet.len]u8 {
+    return recordUs(flags, packet, second * 1_000_000, drops);
+}
+
+fn recordUs(comptime flags: u32, comptime packet: []const u8, comptime micros: i64, comptime drops: u32) *const [24 + packet.len]u8 {
     return comptime blk: {
         var head: [24]u8 = undefined;
         std.mem.writeInt(u32, head[0..4], packet.len, .big);
         std.mem.writeInt(u32, head[4..8], packet.len, .big);
         std.mem.writeInt(u32, head[8..12], flags, .big);
         std.mem.writeInt(u32, head[12..16], drops, .big);
-        std.mem.writeInt(i64, head[16..24], epoch_us + second * 1_000_000, .big);
+        std.mem.writeInt(i64, head[16..24], epoch_us + micros, .big);
         break :blk &(head ++ packet[0..packet.len].*);
     };
 }
@@ -853,6 +869,26 @@ test "combined later close does not resurrect a same-file link on another adapte
     const r = [_]Result{ try decode(alloc, ca), try decode(alloc, cb) };
     try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &r));
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "total: 2 links, 2 drops") != null);
+}
+
+test "drops tolerates sub-millisecond jitter on a non-link record, but not on a link event" {
+    // Breaker, 2026-12-16: the real 2026-12-16 capture has one 669us reversal (a
+    // benign HCI event after an ACL record), which made the whole 24h report
+    // UNKNOWN despite valid disconnect times. Sub-ms jitter on a record that cannot
+    // change link state is not a backwards link timeline; a reversed link event or
+    // a larger reversal stays UNKNOWN (see the 100s/10s test above).
+    const benign = "\x01\x00";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(0, "\x00\x00", 10_000_000, 0) ++ recordUs(3, benign, 9_999_331, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "disconnect handle=11 reason=0x08 (connection timeout (link lost)) up=20s") != null);
+    var w2: Writer = .fixed(&buffer);
+    const link_data = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, disconnect_event, 10_000_000, 0) ++ recordUs(3, disconnect_event, 9_999_500, 0);
+    try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), link_data)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN cap: record timestamps go backwards") != null);
 }
 
 test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
