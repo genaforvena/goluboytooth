@@ -1,0 +1,129 @@
+//! Compare what is wanted with what BlueZ says now, and fix the difference.
+//!
+//! The loop keeps no memory: every pass starts from a fresh observation, so killing it at any point
+//! loses nothing. BlueZ is passed in as a value with `observe() !Observed`, `connect() !void` and
+//! `sleep(seconds) !void`, so tests run against a fake one with its own clock.
+//!
+//! A bonded Bluetooth speaker does not announce that it is in range; the only way to find out is to
+//! try to connect. So "reachable means connected within 30 seconds" is met by trying often enough.
+const std = @import("std");
+
+/// Pause between passes. A speaker that comes into range just after a failed try waits this long
+/// plus one more connect (and one in flight before it), which must stay inside 30 seconds.
+pub const interval_s = 10;
+
+pub const Observed = struct {
+    powered: bool,
+    bonded: bool,
+    connected: bool,
+};
+
+pub const Status = enum {
+    /// Not wanted: the link is left as it is.
+    idle,
+    connected,
+    /// Wanted, bonded and not connected: a connect was tried and did not (yet) succeed.
+    unreachable_,
+    adapter_off,
+    /// Only a person can pair; the loop never tries.
+    not_bonded,
+    /// BlueZ could not be asked, so nothing is claimed about the link.
+    unknown,
+};
+
+/// One pass. `connected` is returned only when an observation said so, never because a connect call
+/// returned success.
+pub fn pass(bluez: anytype, wanted: bool) Status {
+    const seen: Observed = bluez.observe() catch return .unknown;
+    if (!wanted) return .idle;
+    if (!seen.powered) return .adapter_off;
+    if (!seen.bonded) return .not_bonded;
+    if (seen.connected) return .connected;
+    bluez.connect() catch return .unreachable_;
+    const after: Observed = bluez.observe() catch return .unknown;
+    return if (after.connected) .connected else .unreachable_;
+}
+
+/// Passes until `sleep` fails, which is how a caller stops the loop. Nothing is cleaned up on the
+/// way out.
+pub fn run(bluez: anytype, wanted: bool) void {
+    while (true) {
+        _ = pass(bluez, wanted);
+        bluez.sleep(interval_s) catch return;
+    }
+}
+
+const Fake = struct {
+    now: u32 = 0,
+    /// The speaker answers from this second on.
+    reachable_at: u32 = 0,
+    /// How long a connect takes, whether it succeeds or not (BR/EDR page timeout is about 5 s).
+    connect_s: u32 = 6,
+    powered: bool = true,
+    bonded: bool = true,
+    broken: bool = false,
+    lies: bool = false,
+    connected_at: ?u32 = null,
+    connects: u32 = 0,
+    stop_at: u32 = 200,
+
+    fn observe(f: *Fake) !Observed {
+        if (f.broken) return error.NoBlueZ;
+        return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.connected_at != null };
+    }
+
+    fn connect(f: *Fake) !void {
+        f.connects += 1;
+        const started = f.now;
+        f.now += f.connect_s;
+        if (f.lies) return;
+        if (started < f.reachable_at) return error.PageTimeout;
+        f.connected_at = f.now;
+    }
+
+    fn sleep(f: *Fake, seconds: u32) !void {
+        f.now += seconds;
+        if (f.now >= f.stop_at) return error.Stop;
+    }
+};
+
+test "a reachable speaker is connected within 30 seconds, whenever it appears" {
+    for (0..100) |at| {
+        var f: Fake = .{ .reachable_at = @intCast(at) };
+        run(&f, true);
+        try std.testing.expect(f.connected_at.? - f.reachable_at <= 30);
+    }
+}
+
+test "a dropped link is brought back within 30 seconds by a loop started from nothing" {
+    var f: Fake = .{};
+    run(&f, true);
+    f.connected_at = null;
+    const dropped = f.now;
+    f.stop_at = dropped + 60;
+    run(&f, true);
+    try std.testing.expect(f.connected_at.? - dropped <= 30);
+}
+
+test "a connected speaker is left alone" {
+    var f: Fake = .{ .connected_at = 0 };
+    run(&f, true);
+    try std.testing.expectEqual(0, f.connects);
+}
+
+test "nothing is connected when it is not wanted, not bonded or the radio is off" {
+    var unwanted: Fake = .{};
+    var unbonded: Fake = .{ .bonded = false };
+    var off: Fake = .{ .powered = false };
+    try std.testing.expectEqual(.idle, pass(&unwanted, false));
+    try std.testing.expectEqual(.not_bonded, pass(&unbonded, true));
+    try std.testing.expectEqual(.adapter_off, pass(&off, true));
+    try std.testing.expectEqual(0, unwanted.connects + unbonded.connects + off.connects);
+}
+
+test "connected is only claimed from an observation" {
+    var liar: Fake = .{ .lies = true };
+    try std.testing.expectEqual(.unreachable_, pass(&liar, true));
+    var gone: Fake = .{ .broken = true };
+    try std.testing.expectEqual(.unknown, pass(&gone, true));
+}
