@@ -5,8 +5,8 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 
 | ID | Behaviour | Status |
 |---|---|---|
-| 0.1 | `tools/leakcheck.py` rejects a device address, a capture file and a link key, and accepts ordinary code; it runs in the pre-commit hook and CI | landed |
-| 1.1 | A dependency-free decoder in Zig reads a btsnoop capture and lists every connect and disconnect with its time and reason code; a truncated or unknown file is reported as such, never as "no drops" | landed |
+| 0.1 | `tools/leakcheck.py` rejects a device address, a capture file and a link key, and accepts ordinary code; it runs in the pre-commit hook and CI | verified |
+| 1.1 | A dependency-free decoder in Zig reads a btsnoop capture and lists every connect and disconnect with its time and reason code; a truncated or unknown file is reported as such, never as "no drops" | verified |
 | 0.2 | The leak check of row 0.1 is rewritten in Zig with the same cases; the Python file and its tests are deleted; hook and CI run the Zig one | todo |
 | 1.2 | A report from at least 24 hours of the real speaker: each drop, its reason, how long it lasted, with no device address in the public text | todo |
 | 2.1 | With the desired state set, a reachable bonded speaker is connected within 30 seconds; the loop is tested against a fake BlueZ | todo |
