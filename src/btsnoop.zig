@@ -394,8 +394,20 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
             for (events.items[0 .. offset + close.at], 0..) |e, at| {
                 switch (e.kind) {
                     // Only links opened in an earlier file need a synthesized ending:
-                    // decode already ended the ones this file opened.
-                    .connect => if (at < offset) try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle }),
+                    // decode already ended the ones this file opened. A connect
+                    // supersedes any earlier open link on the same (adapter, handle)
+                    // (as in decode's open set): evict it, in this file too, or a
+                    // cross-file close synthesizes a second controller-closed for
+                    // the superseded link (ac9ec52 fixed this in still-up only).
+                    .connect => {
+                        for (local.items, 0..) |link, li| {
+                            if (link.adapter == e.adapter and link.handle == e.handle) {
+                                _ = local.orderedRemove(li);
+                                break;
+                            }
+                        }
+                        if (at < offset) try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle });
+                    },
                     .disconnect, .controller_closed => {
                         for (local.items, 0..) |link, li| {
                             if (link.adapter == e.adapter and link.handle == e.handle) {
@@ -792,6 +804,33 @@ test "drops over many files does not double a same-file controller close" {
         \\combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:02:00.000Z; gaps between files are UNKNOWN unless a record covers them
         \\
     , w.buffered());
+}
+test "combined close does not resurrect a superseded earlier-file link" {
+    // Breaker on ac9ec52: the still-up scan was fixed, but dropsReportFiles'
+    // cross-file close tracking appended an earlier-file connect without
+    // evicting it when a later file superseded it on the same (adapter, handle).
+    // So c2 (a: connect@0, b: connect@60 + close@120) printed 2 controller-closed
+    // drops, exit 0, for one close; c1 (a: connect@0,@10 superseding, b: close@120)
+    // printed two closes both up=unknown instead of one up=110s.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    const alloc = arena.allocator();
+    var w: Writer = .fixed(&buffer);
+    const c2a = monitor_header ++ record(3, connect_event, 0, 0);
+    const c2b = monitor_header ++ record(3, connect_event, 60, 0) ++ record(9, "", 120, 0);
+    const r2 = [_]Result{ try decode(alloc, c2a), try decode(alloc, c2b) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &r2));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "controller-closed handle=11 up=1m00s") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "total: 2 links, 1 drops") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "(its connect is not in these records)") == null);
+    var w2: Writer = .fixed(&buffer);
+    const c1a = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, connect_event, 10, 0);
+    const c1b = monitor_header ++ record(3, "\x00\x00", 119, 0) ++ record(9, "", 120, 0);
+    const r1 = [_]Result{ try decode(alloc, c1a), try decode(alloc, c1b) };
+    _ = try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &r1);
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "controller-closed handle=11 up=1m50s") != null);
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "total: 2 links, 1 drops") != null);
 }
 
 test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
