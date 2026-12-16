@@ -11,7 +11,7 @@ killed, reset or switched off, and the system comes back without a human.
 recorded. The first code
 lists the drops in a recording: `zig build btsnoop -- FILE...`. The per-link report (how long each
 link lived, why it ended, the gap before the next, distinct reasons) is
-`zig build drops -- FILE...`; run it on the long capture once 24 hours of it exist for row 1.2.
+`zig build drops -- FILE...`; over several files it pairs links across file boundaries and tallies once; run it on the long capture once 24 hours of it exist for row 1.2.
 The connect
 `{"speaker": {"address": "..."}}`, and `"wanted": false` leaves the speaker alone. No service starts it
 yet, and it has not connected a real speaker yet. `packaging/goluboytooth.service` is the user unit that

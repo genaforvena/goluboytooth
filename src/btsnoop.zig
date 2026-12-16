@@ -258,7 +258,7 @@ fn writePairing(w: *Writer, events: []const Event, index: usize) Writer.Error!vo
     }
 }
 
-pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
+fn writeDropEvents(w: *Writer, result: Result) Writer.Error!void {
     var counts: [256]u32 = @splat(0);
     var links: u32 = 0;
     var drops: u32 = 0;
@@ -321,6 +321,10 @@ pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bo
     }
     if (!any) try w.writeAll(" none");
     try w.writeByte('\n');
+}
+
+pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
+    try writeDropEvents(w, result);
     var problems = result.problems;
     const clean = problems.count() == 0;
     if (!clean) {
@@ -339,6 +343,54 @@ pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bo
         try w.writeAll(" to ");
         try writeTime(w, result.final_us);
         try w.writeAll("; UNKNOWN after that (btsnoop has no end marker)\n");
+    }
+    return clean;
+}
+
+/// The row 1.2 report over many capture files: one combined drop list, so a link whose
+/// connect is in an earlier file pairs with its disconnect in a later one, the reason
+/// tally is over all of them, and the span is honest about gaps between files. Per file
+/// it still says what it covers and what it cannot vouch for; a file with problems makes
+/// the whole report UNKNOWN (exit 3 via the caller), never a clean "no drops".
+pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8, results: []const Result) (Writer.Error || Allocator.Error)!bool {
+    var events: std.ArrayList(Event) = .empty;
+    for (results) |r| try events.appendSlice(arena, r.events);
+    var first_us: ?i64 = null;
+    var final_us: ?i64 = null;
+    var problems: std.EnumSet(Problem) = .empty;
+    for (results) |r| {
+        problems = problems.unionWith(r.problems);
+        if (first_us == null and r.first_us != null) first_us = r.first_us;
+        if (r.final_us != null) final_us = r.final_us;
+    }
+    const clean = problems.count() == 0;
+    const combined: Result = .{ .events = events.items, .problems = .empty, .first_us = first_us, .final_us = final_us };
+    try writeDropEvents(w, combined);
+    for (names, results) |name, r| {
+        if (r.problems.count() != 0) {
+            try w.print("UNKNOWN {s}: ", .{name});
+            var it = r.problems.iterator();
+            var sep: []const u8 = "";
+            while (it.next()) |p| {
+                try w.print("{s}{s}", .{ sep, p.text() });
+                sep = "; ";
+            }
+            try w.writeByte('\n');
+        }
+        if (r.final_us != null) {
+            try w.print("{s}: records from ", .{name});
+            try writeTime(w, r.first_us);
+            try w.writeAll(" to ");
+            try writeTime(w, r.final_us);
+            try w.writeAll("; UNKNOWN after that (btsnoop has no end marker)\n");
+        }
+    }
+    if (names.len > 1 and first_us != null) {
+        try w.writeAll("combined span: ");
+        try writeTime(w, first_us);
+        try w.writeAll(" to ");
+        try writeTime(w, final_us);
+        try w.writeAll("; gaps between files are UNKNOWN unless a record covers them\n");
     }
     return clean;
 }
@@ -392,15 +444,29 @@ pub fn main(init: std.process.Init) !u8 {
         try w.writeAll("usage: btsnoop [drops] FILE...\n");
         status = 3;
     }
-    for (files) |path| {
-        const name = std.fs.path.basename(path);
-        if (std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 30))) |data| {
-            const result = try decode(arena, data);
-            const ok = if (paired) try dropsReport(w, name, result) else try report(w, name, result);
-            if (!ok) status = 3;
-        } else |err| {
-            try w.print("UNKNOWN {s}: unreadable: {t}\n", .{ name, err });
-            status = 3;
+    if (paired) {
+        var names: std.ArrayList([]const u8) = .empty;
+        var results: std.ArrayList(Result) = .empty;
+        for (files) |path| {
+            const name = std.fs.path.basename(path);
+            if (std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 30))) |data| {
+                try names.append(arena, name);
+                try results.append(arena, try decode(arena, data));
+            } else |err| {
+                try w.print("UNKNOWN {s}: unreadable: {t}\n", .{ name, err });
+                status = 3;
+            }
+        }
+        if (names.items.len > 0 and !try dropsReportFiles(arena, w, names.items, results.items)) status = 3;
+    } else {
+        for (files) |path| {
+            const name = std.fs.path.basename(path);
+            if (std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 30))) |data| {
+                if (!try report(w, name, try decode(arena, data))) status = 3;
+            } else |err| {
+                try w.print("UNKNOWN {s}: unreadable: {t}\n", .{ name, err });
+                status = 3;
+            }
         }
     }
     try w.flush();
@@ -527,6 +593,37 @@ test "drops accounts for a link ended by controller close, and does not resurrec
     const data2 = monitor_header ++ record(3, connect_event, 0, 0) ++ record(9, "", 10, 0) ++ record(3, disconnect_event, 20, 0);
     try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), data2)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=unknown (its connect is not in these records)") != null);
+}
+
+test "drops over many files pairs across files and tallies once" {
+    // Row 1.2 report shape: the connect is in file a, its disconnect in file b. A per-file
+    // report called the link still-up in a and up=unknown in b, with two totals.
+    const remote_terminated = "\x05\x04\x00\x0b\x00\x13";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data_a = monitor_header ++ record(3, connect_event, 0, 0);
+    const data_b = monitor_header ++ record(3, remote_terminated, 120, 0) ++ record(3, connect_event, 180, 0);
+    const alloc = arena.allocator();
+    const results = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &results));
+    try testing.expectEqualStrings(
+        \\1970-01-01T00:00:00.000Z connect handle=11
+        \\1970-01-01T00:02:00.000Z disconnect handle=11 reason=0x13 (remote user terminated) up=2m00s gap=1m00s
+        \\1970-01-01T00:03:00.000Z connect handle=11
+        \\1970-01-01T00:03:00.000Z still-up handle=11 up=0s (as far as the records go)
+        \\total: 2 links, 1 drops; distinct reasons: 0x13 (remote user terminated) x1
+        \\a: records from 1970-01-01T00:00:00.000Z to 1970-01-01T00:00:00.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\b: records from 1970-01-01T00:02:00.000Z to 1970-01-01T00:03:00.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:03:00.000Z; gaps between files are UNKNOWN unless a record covers them
+        \\
+    , w.buffered());
+    // A damaged file in the set makes the whole combined report not clean.
+    var w2: Writer = .fixed(&buffer);
+    const bad = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b[0 .. data_b.len - 3]) };
+    try testing.expect(!try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &bad));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN b: truncated record") != null);
 }
 
 test "dropsReport survives mutated bytes" {
