@@ -313,15 +313,22 @@ fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Erro
     }
     for (result.events, 0..) |e, i| {
         if (e.kind != .connect) continue;
-        var closed = false;
+        var ended = false;
+        var superseded = false;
         for (result.events[i + 1 ..]) |n| {
-            if (n.adapter == e.adapter and n.handle == e.handle and (n.kind == .disconnect or n.kind == .controller_closed)) {
-                closed = true;
+            if (n.adapter != e.adapter or n.handle != e.handle) continue;
+            if (n.kind == .disconnect or n.kind == .controller_closed) {
+                ended = true;
                 break;
             }
-            if (n.adapter == e.adapter and n.handle == e.handle and n.kind == .connect) break;
+            if (n.kind == .connect) {
+                superseded = true;
+                break;
+            }
         }
-        if (!closed and result.final_us != null) {
+        // A second connect replaces this link in decode's open set; its fate
+        // is not "still up", whatever the records end at.
+        if (!ended and !superseded and result.final_us != null) {
             try writeTime(w, e.time_us);
             try w.print(" still-up handle={d} up=", .{e.handle});
             if (times_reliable) {
@@ -631,10 +638,29 @@ test "drops never calls an open link ended, and damaged input stays UNKNOWN" {
     var w: Writer = .fixed(&buffer);
     const data = monitor_header ++ record(3, connect_event, 10, 0) ++ record(3, connect_event, 20, 0);
     try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
-    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=10s (as far as the records go)") != null);
+    // The @10 connect is superseded by @20 on the same link (builder's attack
+    // on bd37428): only the @20 link is still up, for 0s to the last record.
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=0s (as far as the records go)") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=10s") == null);
     var w2: Writer = .fixed(&buffer);
     try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), data[0 .. data.len - 3])));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN cap: truncated record") != null);
+}
+test "a connect superseded by a second connect on the same link is not still-up" {
+    // Builder's attack on bd37428: the still-up scan breaks at a second connect
+    // for the same (adapter, handle) with closed=false, so the superseded first
+    // connect printed a definite still-up up= to the final record — alongside
+    // the second connect's end. decode itself replaces the open link, and
+    // writePairing pairs a disconnect with the latest connect; the first
+    // connect's fate is not "still up".
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, connect_event, 10, 0) ++ record(3, disconnect_event, 30, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=20s") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up") == null);
 }
 
 test "drops pairs by adapter as well as handle" {
