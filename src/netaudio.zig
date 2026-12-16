@@ -782,3 +782,16 @@ test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in or
     if (checked < 4000) std.debug.print("loopback in-order frames: {d} (heard {d} bytes, start {d} val {d})\n", .{ checked, heard.len, start, start_val });
     try std.testing.expect(checked >= 4000);
 }
+test "exactly buffer-capacity of audio during a gap loses nothing, one more datagram drops exactly its own bytes" {
+    // 5s ring: fill exactly capacity while down, then one more datagram
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var seq: u64 = 0;
+    while (seq < buffer_s * sample_rate) : (seq += 480) bridge.receiveDatagram(datagram(&wire, seq, 480, 0));
+    try std.testing.expectEqual(@as(u64, 0), bridge.stats.dropped);
+    try std.testing.expectEqual(@as(usize, storage.len), bridge.ring.len);
+    bridge.receiveDatagram(datagram(&wire, seq, 480, 0));
+    try std.testing.expectEqual(@as(u64, 480 * channels * 2), bridge.stats.dropped);
+    try std.testing.expectEqual(@as(usize, storage.len), bridge.ring.len);
+}
