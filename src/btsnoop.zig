@@ -389,6 +389,7 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
         // A controller close in this file killed links it may not have opened:
         // decode only synthesized endings for its own open links. Pair any still-open
         // link of that adapter, opened before this file, with an ending now.
+        const file_start = offset;
         for (r.closes) |close| {
             var local: std.ArrayList(struct { adapter: u16, handle: u16 }) = .empty;
             for (events.items[0 .. offset + close.at], 0..) |e, at| {
@@ -406,7 +407,7 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
                                 break;
                             }
                         }
-                        if (at < offset) try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle });
+                        if (at < file_start) try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle });
                     },
                     .disconnect, .controller_closed => {
                         for (local.items, 0..) |link, li| {
@@ -831,6 +832,27 @@ test "combined close does not resurrect a superseded earlier-file link" {
     _ = try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &r1);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "controller-closed handle=11 up=1m50s") != null);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "total: 2 links, 1 drops") != null);
+}
+test "combined later close does not resurrect a same-file link on another adapter" {
+    // Builder re-attacking c84bebb: `offset` grows as synthetics are inserted
+    // for a file's closes, so the `at < offset` earlier-file test drifts: a
+    // connect in the current file (another adapter, so the first close did not
+    // end it) falls before the grown offset when a later close is scanned, and
+    // gets a second synthesized controller-closed. a: connect ad0@0.
+    // b: connect ad1@10, close ad0@20, close ad1@30. One close per link:
+    // 2 links, 2 drops, each up=20s.
+    const a1: u32 = (1 << 16) | 3;
+    const close1: u32 = (1 << 16) | 9;
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    const alloc = arena.allocator();
+    var w: Writer = .fixed(&buffer);
+    const ca = monitor_header ++ record(3, connect_event, 0, 0);
+    const cb = monitor_header ++ record(a1, connect_event, 10, 0) ++ record(9, "", 20, 0) ++ record(close1, "", 30, 0);
+    const r = [_]Result{ try decode(alloc, ca), try decode(alloc, cb) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &r));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "total: 2 links, 2 drops") != null);
 }
 
 test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
