@@ -1029,3 +1029,152 @@ test "any damaged or cut input decodes without crashing" {
         _ = try decode(arena.allocator(), whole[0..i]);
     }
 }
+
+test "breaker fuzz: closes end exactly the globally open links, none orphaned" {
+    // Breaker 2026-12-16: random multi-file sequences over adapters/handles.
+    // Reference: concatenated timeline; connect supersedes same (adapter,handle),
+    // disconnect removes, close (op 1/9) ends all open same-adapter links.
+    // Asserts: link/disconnect/controller-closed counts, still-up count vs final
+    // open set, no orphaned controller-closed, orphan disconnect markers, and
+    // every paired up=<seconds>s value from the reference timeline.
+    const Act = enum { connect, disconnect, failed, close };
+    var prng = std.Random.DefaultPrng.init(0xC0FFEE);
+    const rand = prng.random();
+    var seed: i64 = 0;
+    for (0..3000) |case| {
+        seed += 1000;
+        const alloc_arena = testing.allocator;
+        _ = alloc_arena;
+        var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+        defer arena.deinit();
+        const alloc = arena.allocator();
+        const nfiles = 1 + rand.intRangeLessThan(usize, 0, 3);
+        var results: std.ArrayList(Result) = .empty;
+        var names: std.ArrayList([]const u8) = .empty;
+        // reference open set
+        var open: std.ArrayList(struct { a: u16, h: u16, t: i64 }) = .empty;
+        var exp_ups: std.ArrayList([]const u8) = .empty;
+        var exp_links: usize = 0;
+        var exp_disc: usize = 0;
+        var exp_cc: usize = 0;
+        var exp_disc_orphan: usize = 0;
+        var t: i64 = seed;
+        for (0..nfiles) |fi| {
+            var buf: std.ArrayList(u8) = .empty;
+            try buf.appendSlice(alloc, monitor_header);
+            const nrec = 1 + rand.intRangeLessThan(usize, 0, 8);
+            for (0..nrec) |ri| {
+                t += 1 + @as(i64, @intCast(rand.intRangeLessThan(u8, 0, 5)));
+                const ad: u16 = rand.intRangeLessThan(u16, 0, 2);
+                const hd: u16 = if (rand.boolean()) 11 else 12;
+                const choice = rand.intRangeLessThan(u8, 0, 10);
+                var act: Act = if (choice < 4) .connect else if (choice < 7) .disconnect else if (choice < 8) .failed else .close;
+                if (ri == 0 and act == .close) act = .connect;
+                const close_op: u32 = if (act == .close) (if (rand.boolean()) 1 else 9) else 3;
+                const flags: u32 = (@as(u32, ad) << 16) | close_op;
+                const packet: []const u8 = switch (act) {
+                    .close => "",
+                    .connect => blk: {
+                        var p: [13]u8 = connect_event[0..13].*;
+                        std.mem.writeInt(u16, p[3..5], hd, .little);
+                        break :blk try alloc.dupe(u8, &p);
+                    },
+                    .disconnect => blk: {
+                        var p: [6]u8 = disconnect_event[0..6].*;
+                        std.mem.writeInt(u16, p[3..5], hd, .little);
+                        break :blk try alloc.dupe(u8, &p);
+                    },
+                    .failed => blk: {
+                        var p: [13]u8 = failed_event[0..13].*;
+                        std.mem.writeInt(u16, p[3..5], hd, .little);
+                        break :blk try alloc.dupe(u8, &p);
+                    },
+                };
+                // reference update
+                switch (act) {
+                    .connect => {
+                        exp_links += 1;
+                        for (open.items, 0..) |o, oi| if (o.a == ad and o.h == hd) {
+                            _ = open.orderedRemove(oi);
+                            break;
+                        };
+                        try open.append(alloc, .{ .a = ad, .h = hd, .t = t });
+                    },
+                    .disconnect => {
+                        exp_disc += 1;
+                        var hit = false;
+                        for (open.items, 0..) |o, oi| if (o.a == ad and o.h == hd) {
+                            const up: i64 = t - o.t;
+                            var ub: [32]u8 = undefined;
+                            const us = try std.fmt.bufPrint(&ub, "up={d}s", .{up});
+                            try exp_ups.append(alloc, try alloc.dupe(u8, us));
+                            _ = open.orderedRemove(oi);
+                            hit = true;
+                            break;
+                        };
+                        if (!hit) exp_disc_orphan += 1;
+                    },
+                    .failed => {},
+                    .close => {
+                        var i: usize = 0;
+                        while (i < open.items.len) {
+                            if (open.items[i].a != ad) {
+                                i += 1;
+                                continue;
+                            }
+                            const gone = open.orderedRemove(i);
+                            const up: i64 = t - gone.t;
+                            var ub: [32]u8 = undefined;
+                            const us2 = try std.fmt.bufPrint(&ub, "up={d}s", .{up});
+                            try exp_ups.append(alloc, try alloc.dupe(u8, us2));
+                            exp_cc += 1;
+                        }
+                    },
+                }
+                var head: [24]u8 = undefined;
+                std.mem.writeInt(u32, head[0..4], @intCast(packet.len), .big);
+                std.mem.writeInt(u32, head[4..8], @intCast(packet.len), .big);
+                std.mem.writeInt(u32, head[8..12], flags, .big);
+                std.mem.writeInt(u32, head[12..16], 0, .big);
+                std.mem.writeInt(i64, head[16..24], epoch_us + t * 1_000_000, .big);
+                try buf.appendSlice(alloc, &head);
+                try buf.appendSlice(alloc, packet);
+            }
+            try names.append(alloc, "f");
+            _ = fi;
+            try results.append(alloc, try decode(alloc, buf.items));
+        }
+        var outbuf: [65536]u8 = undefined;
+        var w: Writer = .fixed(&outbuf);
+        const clean = try dropsReportFiles(alloc, &w, names.items, results.items);
+        try testing.expect(clean);
+        const out = w.buffered();
+        // counts via substring length difference trick
+        const countSub = struct {
+            fn c(hay: []const u8, needle: []const u8) usize {
+                var n: usize = 0;
+                var pos: usize = 0;
+                while (std.mem.indexOfPos(u8, hay, pos, needle)) |ix| {
+                    n += 1;
+                    pos = ix + needle.len;
+                }
+                return n;
+            }
+        }.c;
+        errdefer std.debug.print("case {d} failed\n{s}\n", .{ case, out });
+        try testing.expectEqual(exp_links, countSub(out, " connect handle="));
+        try testing.expectEqual(exp_cc, countSub(out, " controller-closed handle="));
+        try testing.expectEqual(exp_disc, countSub(out, " disconnect handle="));
+        try testing.expectEqual(open.items.len, countSub(out, " still-up handle="));
+        // no orphaned controller-closed: locate each cc line, check its line
+        var pos: usize = 0;
+        while (std.mem.indexOfPos(u8, out, pos, "controller-closed")) |ix| {
+            const eol = std.mem.indexOfScalarPos(u8, out, ix, '\n') orelse out.len;
+            try testing.expect(std.mem.indexOf(u8, out[ix..eol], "not in these records") == null);
+            pos = eol;
+        }
+        try testing.expect(std.mem.indexOf(u8, out, "total: ") != null);
+        try testing.expectEqual(exp_disc_orphan, countSub(out, "its connect is not in these records"));
+        for (exp_ups.items) |eu| try testing.expect(countSub(out, eu) >= 1);
+    }
+}
