@@ -172,6 +172,9 @@ const World = struct {
     silent: bool = false,
     connects: u32 = 0,
     profile_connects: u32 = 0,
+    /// Calls that are neither reads of the object tree nor connects of the speaker. Should stay 0:
+    /// nothing the loop sends may touch the default audio output.
+    other: u32 = 0,
 
     fn objects(w: World, b: *dbus.Builder) !void {
         const all = try openArray(b);
@@ -315,6 +318,9 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 w.link = true;
                 w.audio = true;
             }
+        } else if (std.mem.find(u8, fields, "Hello") == null) {
+            // Hello is the bus handshake each connection opens with; it touches no device.
+            w.other += 1;
         }
         var r: dbus.Builder = .{ .buf = &reply };
         try r.bytes(&.{ 'l', kind, 0, 1 });
@@ -372,6 +378,14 @@ test "a link without sound gets the audio profile connected" {
     try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(0, w.connects);
+}
+
+test "connecting sends only BlueZ calls, never anything that could move the default output" {
+    for ([_]World{ .{}, .{ .link = true } }) |start| {
+        var w = start;
+        _ = try passAgainst(&w, 3, reconcile.connect_s);
+        try std.testing.expectEqual(0, w.other);
+    }
 }
 
 test "a refused connect is unreachable" {
