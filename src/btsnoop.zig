@@ -1,4 +1,6 @@
 //! List connects and disconnects in a btsnoop capture: `zig build btsnoop -- FILE...`
+//! for the raw events, `zig build drops -- FILE...` for each link paired with its end,
+//! how long it lived and the gap after it (the report row 1.2 needs).
 //!
 //! A btsnoop file has no end marker and no record count, so a file cut between two records cannot
 //! be told from a whole one. The output therefore only speaks for the span of the records read,
@@ -209,6 +211,130 @@ fn writeTime(w: *Writer, time_us: ?i64) Writer.Error!void {
         t % 1_000_000 / 1000,
     });
 }
+/// How long a link lived: whole seconds, then minutes, hours, days as the span grows.
+fn span(w: *Writer, a: ?i64, b: ?i64) Writer.Error!void {
+    const x = a orelse return w.writeAll("unknown");
+    const y = b orelse return w.writeAll("unknown");
+    if (y < x) return w.writeAll("unknown");
+    const secs: u64 = @intCast(@divTrunc(y - x, 1_000_000));
+    if (secs < 60) return w.print("{d}s", .{secs});
+    if (secs < 3600) return w.print("{d}m{d:0>2}s", .{ secs / 60, secs % 60 });
+    if (secs < 86400) return w.print("{d}h{d:0>2}m", .{ secs / 3600, secs % 3600 / 60 });
+    return w.print("{d}d{d:0>2}h", .{ secs / 86400, secs % 86400 / 3600 });
+}
+
+/// The report row 1.2 needs: each connect paired with its disconnect, how long the link
+/// lived, why it ended, how long until the next link, and a tally of distinct reasons.
+/// A link still open at the last record is "still up" to that record, never as ended.
+/// Damaged input says UNKNOWN exactly as `report` does. No address is ever printed.
+pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
+    var counts: [256]u32 = @splat(0);
+    var links: u32 = 0;
+    var drops: u32 = 0;
+    for (result.events, 0..) |e, i| {
+        switch (e.kind) {
+            .connect => {
+                links += 1;
+                try writeTime(w, e.time_us);
+                try w.print(" connect handle={d}\n", .{e.handle});
+            },
+            .connect_failed => {
+                if (e.reason) |r| counts[r] += 1;
+                try writeTime(w, e.time_us);
+                try w.print(" connect-failed handle={d}", .{e.handle});
+                if (e.reason) |r| try w.print(" reason=0x{x:0>2} ({s})", .{ r, reasonName(r) });
+                try w.writeByte('\n');
+            },
+            .controller_closed => {
+                try writeTime(w, e.time_us);
+                try w.print(" controller-closed handle={d}\n", .{e.handle});
+            },
+            .disconnect => {
+                drops += 1;
+                if (e.reason) |r| counts[r] += 1;
+                var opened: ?i64 = null;
+                var j = i;
+                while (j > 0) {
+                    j -= 1;
+                    const p = result.events[j];
+                    if (p.kind == .disconnect and p.handle == e.handle) break;
+                    if (p.kind == .connect and p.handle == e.handle) {
+                        opened = p.time_us;
+                        break;
+                    }
+                }
+                try writeTime(w, e.time_us);
+                try w.print(" disconnect handle={d}", .{e.handle});
+                if (e.reason) |r| try w.print(" reason=0x{x:0>2} ({s})", .{ r, reasonName(r) });
+                if (opened == null) {
+                    try w.writeAll(" up=unknown (its connect is not in these records)");
+                } else {
+                    try w.writeAll(" up=");
+                    try span(w, opened, e.time_us);
+                }
+                var next: ?i64 = null;
+                for (result.events[i + 1 ..]) |n| {
+                    if (n.kind == .connect) {
+                        next = n.time_us;
+                        break;
+                    }
+                }
+                if (next) |_| {
+                    try w.writeAll(" gap=");
+                    try span(w, e.time_us, next);
+                }
+                try w.writeByte('\n');
+            },
+        }
+    }
+    for (result.events, 0..) |e, i| {
+        if (e.kind != .connect) continue;
+        var closed = false;
+        for (result.events[i + 1 ..]) |n| {
+            if (n.handle == e.handle and (n.kind == .disconnect or n.kind == .controller_closed)) {
+                closed = true;
+                break;
+            }
+            if (n.handle == e.handle and n.kind == .connect) break;
+        }
+        if (!closed and result.final_us != null) {
+            try writeTime(w, e.time_us);
+            try w.print(" still-up handle={d} up=", .{e.handle});
+            try span(w, e.time_us, result.final_us);
+            try w.writeAll(" (as far as the records go)\n");
+        }
+    }
+    try w.print("total: {d} links, {d} drops; distinct reasons:", .{ links, drops });
+    var any = false;
+    for (0..256) |r| {
+        if (counts[r] == 0) continue;
+        const code: u8 = @intCast(r);
+        try w.print(" 0x{x:0>2} ({s}) x{d}", .{ code, reasonName(code), counts[r] });
+        any = true;
+    }
+    if (!any) try w.writeAll(" none");
+    try w.writeByte('\n');
+    var problems = result.problems;
+    const clean = problems.count() == 0;
+    if (!clean) {
+        try w.print("UNKNOWN {s}: ", .{name});
+        var iterator = problems.iterator();
+        var separator: []const u8 = "";
+        while (iterator.next()) |p| {
+            try w.print("{s}{s}", .{ separator, p.text() });
+            separator = "; ";
+        }
+        try w.writeByte('\n');
+    }
+    if (result.final_us != null) {
+        try w.print("{s}: records from ", .{name});
+        try writeTime(w, result.first_us);
+        try w.writeAll(" to ");
+        try writeTime(w, result.final_us);
+        try w.writeAll("; UNKNOWN after that (btsnoop has no end marker)\n");
+    }
+    return clean;
+}
 
 /// Print one file's events and what they cover. Returns false when the file is damaged.
 pub fn report(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
@@ -249,14 +375,22 @@ pub fn main(init: std.process.Init) !u8 {
     var file_writer: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
     const w = &file_writer.interface;
     var status: u8 = 0;
-    if (args.len < 2) {
-        try w.writeAll("usage: btsnoop FILE...\n");
+    var files = args[@min(args.len, 1)..];
+    var paired = false;
+    if (files.len > 0 and std.mem.eql(u8, files[0], "drops")) {
+        paired = true;
+        files = files[1..];
+    }
+    if (files.len == 0) {
+        try w.writeAll("usage: btsnoop [drops] FILE...\n");
         status = 3;
     }
-    for (args[@min(args.len, 1)..]) |path| {
+    for (files) |path| {
         const name = std.fs.path.basename(path);
         if (std.Io.Dir.cwd().readFileAlloc(init.io, path, arena, .limited(1 << 30))) |data| {
-            if (!try report(w, name, try decode(arena, data))) status = 3;
+            const result = try decode(arena, data);
+            const ok = if (paired) try dropsReport(w, name, result) else try report(w, name, result);
+            if (!ok) status = 3;
         } else |err| {
             try w.print("UNKNOWN {s}: unreadable: {t}\n", .{ name, err });
             status = 3;
@@ -323,6 +457,38 @@ test "the speaker ends a link itself, remote user terminated, and the next conne
         \\cap: 3 link events in records from 1970-01-01T00:00:14.000Z to 1970-01-01T00:00:35.000Z; UNKNOWN after that (btsnoop has no end marker)
         \\
     );
+}
+
+test "drops pairs each connect with its end, uptime, gap and reason tally" {
+    const remote_terminated = "\x05\x04\x00\x0b\x00\x13";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, remote_terminated, 65, 0) ++ record(3, connect_event, 125, 0) ++ record(3, disconnect_event, 3725, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expectEqualStrings(
+        \\1970-01-01T00:00:00.000Z connect handle=11
+        \\1970-01-01T00:01:05.000Z disconnect handle=11 reason=0x13 (remote user terminated) up=1m05s gap=1m00s
+        \\1970-01-01T00:02:05.000Z connect handle=11
+        \\1970-01-01T01:02:05.000Z disconnect handle=11 reason=0x08 (connection timeout (link lost)) up=1h00m
+        \\total: 2 links, 2 drops; distinct reasons: 0x08 (connection timeout (link lost)) x1 0x13 (remote user terminated) x1
+        \\cap: records from 1970-01-01T00:00:00.000Z to 1970-01-01T01:02:05.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+    , w.buffered());
+}
+
+test "drops never calls an open link ended, and damaged input stays UNKNOWN" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [1024]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 10, 0) ++ record(3, connect_event, 20, 0);
+    try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=10s (as far as the records go)") != null);
+    var w2: Writer = .fixed(&buffer);
+    try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), data[0 .. data.len - 3])));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN cap: truncated record") != null);
 }
 
 test "a cut between records never reads as covering what was cut off" {

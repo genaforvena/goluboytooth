@@ -21,6 +21,10 @@ pub fn build(b: *std.Build) void {
     }) }));
     const run = b.addRunArtifact(btsnoop);
     run.addPassthruArgs();
+    const run_drops = b.addRunArtifact(btsnoop);
+    run_drops.addArg("drops");
+    run_drops.addPassthruArgs();
+    b.step("drops", "Paired drop report for captures (the row 1.2 report)").dependOn(&run_drops.step);
     b.step("btsnoop", "List the connects and disconnects in captures").dependOn(&run.step);
     const tests = b.addTest(.{ .root_module = b.createModule(.{
         .root_source_file = b.path("src/root.zig"),
