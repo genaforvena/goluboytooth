@@ -1058,12 +1058,18 @@ test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in or
 
     var wire: [max_datagram]u8 = undefined;
     var seq: u64 = 0;
+    // Pace the sender so the kernel receive queue cannot overflow, but keep at least two
+    // datagrams ahead of the server's 20 ms drains so no underrun silence breaks the stream.
+    // The first two datagrams go unspaced; each later one is 5 ms apart (4 per 20 ms, while
+    // the server drains 2 per 20 ms and the socket queue stays well under the default rmem).
     while (seq < 50 * 480) : (seq += 480) {
         try sender.send(io, &addr, datagram(&wire, seq, 480, 0));
+        if (seq >= 960) try io.sleep(.fromMilliseconds(5), .awake);
     }
     link.up = false;
     while (seq < 100 * 480) : (seq += 480) {
         try sender.send(io, &addr, datagram(&wire, seq, 480, 0));
+        try io.sleep(.fromMilliseconds(5), .awake);
     }
     try io.sleep(.fromMilliseconds(200), .awake);
     link.up = true;
