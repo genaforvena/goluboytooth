@@ -1,0 +1,13 @@
+# User unit for the network audio path on the hub. Installed by tools/install-hub.sh.
+[Unit]
+Description=Play house network audio to the speaker (goluboytooth)
+Wants=pipewire.service
+After=pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/gbt-audio
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

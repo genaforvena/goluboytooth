@@ -1,0 +1,112 @@
+# Deploying the house audio
+
+The hub is the one machine holding the Bluetooth bond. Other computers send raw audio over UDP and
+never see Bluetooth. Nothing here changes the hub's default audio output.
+
+## Hub (mesh-home)
+
+From the repository checkout, install the binaries, desired state and user units:
+
+```sh
+GBT_DEVICES="$PWD/.mishe-tauftauf/operator/devices.json" tools/install-hub.sh --enable
+```
+
+This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mode 600), installs
+`goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
+not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
+
+**Do not start the units before the 24-hour baseline ends at 2026-12-17T03:30Z.** After then:
+
+```sh
+systemctl --user start goluboytooth.service goluboytooth-audio.service
+systemctl --user status goluboytooth.service goluboytooth-audio.service
+journalctl --user -u goluboytooth -f
+```
+
+The first service keeps the speaker connected and rewrites `~/.config/goluboytooth/link-status`
+with `connected` or `not-connected` on every pass. The audio service listens on UDP 47990 and
+plays only to the BlueZ speaker sink; while the status is not `connected`, received audio waits in
+the 5-second ring buffer. Both units have `Restart=always`, so killing either process is harmless.
+The user manager has linger enabled, so the enabled units start on hub boot without a login.
+
+Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
+leaves the speaker alone, removing it restores `true` without restarting the service.
+
+### Verify without radio (safe now)
+
+Check the receiver/sender path on loopback; status `connected` lets the bridge drain, and no
+speaker is touched:
+
+```sh
+tmp=$(mktemp -d)
+printf 'connected\n' > "$tmp/status"
+timeout 2 zig-out/bin/netaudio receive 127.0.0.1 47990 "$tmp/status" > "$tmp/out" &
+pid=$!
+sleep 0.2
+head -c 3840 /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990
+sleep 0.3
+kill "$pid" 2>/dev/null || true
+wait "$pid" 2>/dev/null || true
+wc -c "$tmp/out"   # at least 3840 bytes of received audio
+rm -rf "$tmp"
+```
+
+## Other computers (including the iMac)
+
+Build the sender from this repository. On the iMac, with Zig 0.17.1 installed:
+
+```sh
+zig build -Doptimize=ReleaseSafe
+```
+
+Or cross-compile on the hub for an Apple Silicon Mac:
+
+```sh
+zig build -Doptimize=ReleaseSafe -Dtarget=aarch64-macos
+```
+
+Then copy `zig-out/bin/netaudio` to the iMac. The sender reads raw s16le, 48000 Hz, stereo from
+stdin and sends to the hub's UDP port 47990 (use the hub's numeric LAN address, `HUB_IP`).
+
+Play a local file:
+
+```sh
+ffmpeg -i song.mp3 -f s16le -ar 48000 -ac 2 - | ./netaudio send HUB_IP 47990
+```
+
+Send the Mac's system audio: install BlackHole 2ch and ffmpeg (owner action), route output to
+BlackHole, then:
+
+```sh
+ffmpeg -f avfoundation -i ":BlackHole 2ch" -f s16le -ar 48000 -ac 2 - | ./netaudio send HUB_IP 47990
+```
+
+On a Linux desktop, capture the current default output's monitor without changing the default:
+
+```sh
+pw-cat --record --raw --rate 48000 --channels 2 --format s16 \
+  --target "$(pactl get-default-sink).monitor" | ./netaudio send HUB_IP 47990
+```
+
+Verify a client without the speaker: run the hub loopback check above replacing the sender with
+the client pipeline pointing at `127.0.0.1 47990`.
+
+## Hardware verification (after 2026-12-17T03:30Z or owner release)
+
+1. Start both units as above; `journalctl --user -u goluboytooth` must show `speaker: connected`
+   within 30 seconds and `cat ~/.config/goluboytooth/link-status` must say `connected`. Confirm
+   `pactl get-default-sink` is unchanged.
+2. Play a short sound from another computer with the sender; sound must come from the speaker and
+   not from the hub's default output.
+3. Speaker power-cycle (row 2.6): switch the speaker off, wait for `UNKNOWN (unreachable)`, switch
+   it on; it must be back within 30 seconds and the next sound must play with no computer action.
+4. Hub reboot (row 2.7): reboot the hub; after boot both user units must be active, the speaker
+   connected and sound resumes with no action on any computer.
+5. `bluetoothd` restart (row 2.8): `sudo systemctl restart bluetoothd`; the loop must reconnect
+   within 60 seconds and sound must resume. If the journal shows `adapter_off` and stays there,
+   check `AutoEnable=true` in `/etc/bluetooth/main.conf`.
+6. Short link gap (row 4.1): while sending, switch the speaker off for a few seconds (less than
+   the 5-second buffer) and on again; the buffered audio should continue without a skip.
+
+Record each observation in `docs/acceptance.md` by the owner or breaker; rows 2.6, 2.7 and 2.8
+stay `owner` until a person performs them on the real speaker.

@@ -1,12 +1,13 @@
-# User unit for the connect loop. The installer puts the site file where ExecStart says (not in git).
-# The loop holds no state, so any exit, kill -9 included, is restarted and converges again. Not installed or enabled here.
+# User unit for the connect loop. Installed by tools/install-hub.sh.
+# The loop holds no state, so any exit, kill -9 included, is restarted and converges again.
+# It also keeps the link-status word the network audio service reads.
 [Unit]
 Description=Keep the house speaker connected (goluboytooth)
 Wants=bluetooth.target
 After=bluetooth.target
 
 [Service]
-ExecStart=%h/goluboytooth/zig-out/bin/goluboytooth %h/.config/goluboytooth/devices.json
+ExecStart=%h/.local/bin/goluboytooth %h/.config/goluboytooth/devices.json %h/.config/goluboytooth/link-status
 Restart=always
 RestartSec=5
 

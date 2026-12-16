@@ -32,10 +32,20 @@ fn words(status: reconcile.Status) []const u8 {
     };
 }
 
+/// The one word the audio service checks. Anything other than `connected` keeps audio in the ring.
+fn statusLine(status: reconcile.Status) []const u8 {
+    return switch (status) {
+        .connected => "connected\n",
+        else => "not-connected\n",
+    };
+}
+
 /// What the loop talks to: BlueZ for the facts, the site file for the wish.
 const House = struct {
     io: std.Io,
     file: []const u8,
+    /// Where the network audio service reads whether the speaker link is up.
+    status_file: ?[]const u8 = null,
     bluez: bluez.Bluez,
     out: *std.Io.Writer,
     said: ?reconcile.Status = null,
@@ -62,6 +72,12 @@ const House = struct {
     }
 
     pub fn report(h: *House, status: reconcile.Status) void {
+        // Written on every pass, not only when the printed status changes, so a stale file heals
+        // within one pause and a concurrent reader can never stay stuck on a partial write.
+        if (h.status_file) |path| {
+            const text = statusLine(status);
+            std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = path, .data = text }) catch {};
+        }
         if (h.said == status) return;
         h.said = status;
         h.out.print("speaker: {s}\n", .{words(status)}) catch {};
@@ -77,8 +93,8 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [256]u8 = undefined;
     var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    if (args.len != 2) {
-        try stdout.interface.writeAll("usage: goluboytooth DEVICES.json\n");
+    if (args.len != 2 and args.len != 3) {
+        try stdout.interface.writeAll("usage: goluboytooth DEVICES.json [STATUS_FILE]\n");
         try stdout.interface.flush();
         return 3;
     }
@@ -86,6 +102,7 @@ pub fn main(init: std.process.Init) !u8 {
     var house: House = .{
         .io = init.io,
         .file = args[1],
+        .status_file = if (args.len == 3) args[2] else null,
         .bluez = .{ .io = init.io, .address = "", .buf = replies },
         .out = &stdout.interface,
     };
@@ -107,6 +124,13 @@ test "the desired state is read from the site file" {
     try std.testing.expect(!off.wanted);
     try std.testing.expectError(error.BadAddress, parse(a, "{\"speaker\": {\"address\": \"\"}}"));
     try std.testing.expectError(error.MissingField, parse(a, "{}"));
+}
+
+test "the status file says connected only for a connected speaker" {
+    try std.testing.expectEqualStrings("connected\n", statusLine(.connected));
+    for ([_]reconcile.Status{ .idle, .unreachable_, .adapter_off, .not_bonded, .unknown }) |s| {
+        try std.testing.expectEqualStrings("not-connected\n", statusLine(s));
+    }
 }
 
 test "a speaker that cannot be seen is shown as UNKNOWN" {

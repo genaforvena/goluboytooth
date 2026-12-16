@@ -756,8 +756,80 @@ pub const UdpServer = struct {
     }
 };
 
+/// Default UDP port the hub listens on for network players.
+pub const default_port: u16 = 47990;
+
+pub const LinkStatus = struct {
+    io: Io,
+    path: []const u8,
+    text: [64]u8 = undefined,
+
+    /// Called by the UDP server for every chunk. Missing or unreadable state keeps audio buffered.
+    pub fn speakerUp(ctx: *anyopaque) bool {
+        const l: *LinkStatus = @ptrCast(@alignCast(ctx));
+        const text = std.Io.Dir.cwd().readFile(l.io, l.path, &l.text) catch return false;
+        return std.mem.eql(u8, std.mem.trim(u8, text, " \t\r\n"), "connected");
+    }
+};
+
+/// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams. Each
+/// datagram is one 20 ms chunk except possibly the last at EOF.
+pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, in: *Io.Reader) !void {
+    var payload: [max_payload]u8 = undefined;
+    var wire: [max_datagram]u8 = undefined;
+    var seq: u64 = 0;
+    while (true) {
+        const n = try in.readSliceShort(&payload);
+        if (n == 0) return;
+        if (n % (channels * 2) != 0) return error.BadAudio;
+        const encoded = try Datagram.encode(&wire, seq, payload[0..n]);
+        try socket.send(io, dest, encoded);
+        seq += @intCast(n / (channels * 2));
+        // Pace at the audio rate so a file or a fast local source cannot overflow the hub socket.
+        try io.sleep(.fromMilliseconds(20), .awake);
+    }
+}
+
 pub fn main(init: std.process.Init) !u8 {
-    _ = init;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    var buffer: [512]u8 = undefined;
+    var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
+    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE\n";
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "send") and (args.len == 3 or args.len == 4)) {
+        const port: u16 = if (args.len == 4)
+            std.fmt.parseInt(u16, args[3], 10) catch {
+                try stdout.interface.writeAll(usage);
+                return 3;
+            }
+        else
+            default_port;
+        const dest = try Io.net.IpAddress.resolve(init.io, args[2], port);
+        const bind_addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.unspecified(0) };
+        const socket = try bind_addr.bind(init.io, .{ .mode = .dgram });
+        defer socket.close(init.io);
+        var read_buf: [8192]u8 = undefined;
+        var reader = std.Io.File.stdin().reader(init.io, &read_buf);
+        try sendStream(init.io, &socket, &dest, &reader.interface);
+        return 0;
+    }
+    if (args.len == 5 and std.mem.eql(u8, args[1], "receive")) {
+        const port: u16 = std.fmt.parseInt(u16, args[3], 10) catch {
+            try stdout.interface.writeAll(usage);
+            return 3;
+        };
+        const addr = Io.net.IpAddress.parse(args[2], port) catch try Io.net.IpAddress.resolve(init.io, args[2], port);
+        var status: LinkStatus = .{ .io = init.io, .path = args[4] };
+        const storage = try init.arena.allocator().alloc(u8, buffer_s * sample_rate * channels * 2);
+        var bridge: Bridge = .init(storage);
+        var out_buf: [8192]u8 = undefined;
+        var out: std.Io.File.Writer = .init(.stdout(), init.io, &out_buf);
+        var server = try UdpServer.bind(init.io, addr, &out.interface, &status, LinkStatus.speakerUp);
+        defer server.socket.close(init.io);
+        try server.serve(&bridge);
+        return 0;
+    }
+    try stdout.interface.writeAll(usage);
+    try stdout.interface.flush();
     return 3;
 }
 
