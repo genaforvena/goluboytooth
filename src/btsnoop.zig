@@ -246,6 +246,7 @@ fn span(w: *Writer, a: ?i64, b: ?i64) Writer.Error!void {
 /// is never crossed: a disconnect after a controller close has no connect in view.
 fn writePairing(w: *Writer, events: []const Event, index: usize, times_reliable: bool) Writer.Error!void {
     const e = events[index];
+    var found_connect = false;
     var opened: ?i64 = null;
     var j = index;
     while (j > 0) {
@@ -254,11 +255,12 @@ fn writePairing(w: *Writer, events: []const Event, index: usize, times_reliable:
         if (p.adapter != e.adapter or p.handle != e.handle) continue;
         if (p.kind == .disconnect or p.kind == .controller_closed) break;
         if (p.kind == .connect) {
+            found_connect = true;
             opened = p.time_us;
             break;
         }
     }
-    if (opened == null) {
+    if (!found_connect) {
         try w.writeAll(" up=unknown (its connect is not in these records)");
     } else {
         try w.writeAll(" up=");
@@ -816,6 +818,25 @@ test "paired up= and gap= are unknown in a reversed file, definite when clean" {
     const clean_data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, disconnect_event, 10, 0) ++ record(3, connect_event, 40, 0);
     try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), clean_data)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=10s gap=30s") != null);
+}
+
+test "a connect with a bad timestamp is in the records, not missing" {
+    // Builder's attack on 9992ac7: opened was the connect's ?time_us, so a
+    // connect whose timestamp is nonsense looked like no connect at all and
+    // printed "up=unknown (its connect is not in these records)" — false.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, -1, 0) ++ record(3, disconnect_event, 10, 0);
+    try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=unknown") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "(its connect is not in these records)") == null);
+    // A disconnect with no connect anywhere still says so.
+    var w2: Writer = .fixed(&buffer);
+    const data2 = monitor_header ++ record(3, disconnect_event, 10, 0);
+    try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), data2)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=unknown (its connect is not in these records)") != null);
 }
 
 test "dropsReport survives mutated bytes" {
