@@ -121,9 +121,16 @@ pub const Ring = struct {
 
     /// Copy the oldest `out.len` bytes without consuming them; returns bytes copied.
     pub fn peek(r: *const Ring, out: []u8) usize {
-        const n = @min(out.len, r.len);
-        const first = @min(n, r.buf.len - r.tail);
-        @memcpy(out[0..first], r.buf[r.tail..][0..first]);
+        return r.peekAt(0, out);
+    }
+
+    /// Copy `out.len` bytes starting `offset` bytes past the oldest unread byte.
+    pub fn peekAt(r: *const Ring, offset: usize, out: []u8) usize {
+        if (offset >= r.len) return 0;
+        const n = @min(out.len, r.len - offset);
+        const start = (r.tail + offset) % r.buf.len;
+        const first = @min(n, r.buf.len - start);
+        @memcpy(out[0..first], r.buf[start..][0..first]);
         @memcpy(out[first..n], r.buf[0 .. n - first]);
         return n;
     }
@@ -164,14 +171,21 @@ pub const Bridge = struct {
     /// Frame index the speaker is about to hear next; only `drain` moves it.
     next_seq: u64 = 0,
     played: bool = false,
+    /// Tail of a frame already removed from the ring but not yet handed to a non-frame-aligned
+    /// `drain` caller. Keeps the ring and sequence indices frame-aligned.
+    carry: [channels * 2]u8 = undefined,
+    carry_len: usize = 0,
+    carry_silence: bool = false,
     /// Regions of the ring that hold gap silence and may still be filled by late datagrams.
-    zeros: [max_zero_spans]ZeroSpan = undefined,
+    /// Grows on demand: a gap span is never silently dropped when a fixed table fills.
+    zeros: std.ArrayList(ZeroSpan) = .empty,
+    /// Number of live spans; kept in sync with `zeros.items.len`.
     zeros_count: usize = 0,
+    zeros_allocator: std.mem.Allocator = std.heap.page_allocator,
     pending: [32]Pending = undefined,
     stats: Stats = .{},
 
     const ZeroSpan = struct { lo: u64, hi: u64 };
-    const max_zero_spans = 512;
 
     const Pending = struct {
         seq: u64 = 0,
@@ -181,9 +195,18 @@ pub const Bridge = struct {
     };
 
     pub fn init(buf: []u8) Bridge {
+        return initWithAllocator(std.heap.page_allocator, buf);
+    }
+
+    pub fn initWithAllocator(allocator: std.mem.Allocator, buf: []u8) Bridge {
         var pending: [32]Pending = undefined;
         for (&pending) |*slot| slot.* = .{};
-        return .{ .ring = .init(buf), .pending = pending };
+        return .{ .ring = .init(buf), .pending = pending, .zeros_allocator = allocator };
+    }
+
+    pub fn deinit(b: *Bridge) void {
+        b.zeros.deinit(b.zeros_allocator);
+        b.zeros = .empty;
     }
 
     /// True when a gap shorter than the ring's capacity loses nothing: `gap` seconds of link-down
@@ -233,6 +256,7 @@ pub const Bridge = struct {
                     const cap_frames: u64 = @intCast(b.ring.capacity() / (channels * 2));
                     if (gap_frames > cap_frames) {
                         b.stats.dropped += b.ring.discard(b.ring.len);
+                        b.zeros.clearRetainingCapacity();
                         b.zeros_count = 0;
                         b.base_seq = seq;
                         b.next_seq = seq;
@@ -303,6 +327,7 @@ pub const Bridge = struct {
                 }
             }
             if (b.ring.len == 0) {
+                b.zeros.clearRetainingCapacity();
                 b.zeros_count = 0;
                 b.next_seq = seq;
                 if (b.ring_end_seq == seq) b.base_seq = seq;
@@ -355,50 +380,51 @@ pub const Bridge = struct {
         var hi = hi_in;
         if (hi <= lo) return;
         var i: usize = 0;
-        while (i < b.zeros_count) : (i += 1) {
-            const s = b.zeros[i];
+        while (i < b.zeros.items.len) {
+            const s = b.zeros.items[i];
             if (s.hi >= lo and s.lo <= hi) {
                 lo = @min(lo, s.lo);
                 hi = @max(hi, s.hi);
-                b.zeros_count -= 1;
-                b.zeros[i] = b.zeros[b.zeros_count];
+                _ = b.zeros.swapRemove(i);
                 return b.addZero(lo, hi);
             }
+            i += 1;
         }
-        if (b.zeros_count == max_zero_spans) return;
-        b.zeros[b.zeros_count] = .{ .lo = lo, .hi = hi };
-        b.zeros_count += 1;
+        b.zeros.append(b.zeros_allocator, .{ .lo = lo, .hi = hi }) catch
+            @panic("netaudio: out of memory tracking zero span");
+        b.zeros_count = b.zeros.items.len;
     }
 
     fn clipZeros(b: *Bridge, base: u64) void {
         var i: usize = 0;
-        while (i < b.zeros_count) {
-            if (b.zeros[i].hi <= base) {
-                b.zeros_count -= 1;
-                b.zeros[i] = b.zeros[b.zeros_count];
+        while (i < b.zeros.items.len) {
+            if (b.zeros.items[i].hi <= base) {
+                _ = b.zeros.swapRemove(i);
                 continue;
             }
-            if (b.zeros[i].lo < base) b.zeros[i].lo = base;
+            if (b.zeros.items[i].lo < base) b.zeros.items[i].lo = base;
             i += 1;
         }
+        b.zeros_count = b.zeros.items.len;
     }
 
     /// Write the parts of `payload` that land on still-zero gap regions; true if any did.
     fn fillZeros(b: *Bridge, seq: u64, p_end: u64, payload: []const u8) bool {
         const base = b.base_seq orelse return false;
-        var kept: [max_zero_spans]ZeroSpan = undefined;
-        var kept_n: usize = 0;
         var wrote = false;
         var i: usize = 0;
-        while (i < b.zeros_count) : (i += 1) {
-            var s = b.zeros[i];
-            if (s.hi <= base) continue;
-            if (s.lo < base) s.lo = base;
+        while (i < b.zeros.items.len) {
+            var s = b.zeros.items[i];
+            if (s.hi <= base) {
+                _ = b.zeros.swapRemove(i);
+                continue;
+            }
+            if (s.lo < base) {
+                s.lo = base;
+                b.zeros.items[i].lo = base;
+            }
             if (p_end <= s.lo or seq >= s.hi) {
-                if (kept_n < max_zero_spans) {
-                    kept[kept_n] = s;
-                    kept_n += 1;
-                }
+                i += 1;
                 continue;
             }
             const o_lo = @max(seq, s.lo);
@@ -408,17 +434,22 @@ pub const Bridge = struct {
             const p_len: usize = @intCast((o_hi - o_lo) * channels * 2);
             b.ring.overwrite(off, payload[p_off..][0..p_len]);
             wrote = true;
-            if (o_lo > s.lo and kept_n < max_zero_spans) {
-                kept[kept_n] = .{ .lo = s.lo, .hi = o_lo };
-                kept_n += 1;
-            }
-            if (o_hi < s.hi and kept_n < max_zero_spans) {
-                kept[kept_n] = .{ .lo = o_hi, .hi = s.hi };
-                kept_n += 1;
+            if (o_lo > s.lo and o_hi < s.hi) {
+                b.zeros.items[i].hi = o_lo;
+                b.zeros.append(b.zeros_allocator, .{ .lo = o_hi, .hi = s.hi }) catch
+                    @panic("netaudio: out of memory tracking zero span");
+                i += 1;
+            } else if (o_lo > s.lo) {
+                b.zeros.items[i].hi = o_lo;
+                i += 1;
+            } else if (o_hi < s.hi) {
+                b.zeros.items[i].lo = o_hi;
+                i += 1;
+            } else {
+                _ = b.zeros.swapRemove(i);
             }
         }
-        @memcpy(b.zeros[0..kept_n], kept[0..kept_n]);
-        b.zeros_count = kept_n;
+        b.zeros_count = b.zeros.items.len;
         return wrote;
     }
 
@@ -535,11 +566,26 @@ pub const Bridge = struct {
 
     /// Pull up to `out.len` bytes for the speaker. The caller only calls this while the link is
     /// up. A hole in the sequence is crossed with silence up to the next buffered datagram. An
-    /// empty ring underruns as counted silence; it never blocks.
+    /// empty ring underruns as counted silence; it never blocks. A chunk whose size is not a
+    /// whole number of frames is split across an internal frame carry, so the ring and sequence
+    /// indices stay frame-aligned.
     pub fn drain(b: *Bridge, out: []u8) usize {
+        const fb = channels * 2;
         b.played = true;
         b.flushPending();
         var filled: usize = 0;
+
+        // First deliver any bytes of an already-consumed frame left by an unaligned drain.
+        if (b.carry_len > 0 and out.len > 0) {
+            const take = @min(b.carry_len, out.len);
+            @memcpy(out[0..take], b.carry[0..take]);
+            if (b.carry_silence) b.stats.silence += take else b.stats.emitted += take;
+            filled += take;
+            const rem = b.carry_len - take;
+            if (rem > 0) std.mem.copyForwards(u8, b.carry[0..rem], b.carry[take..b.carry_len]);
+            b.carry_len = rem;
+        }
+
         while (filled < out.len) {
             if (b.base_seq) |base| {
                 if (b.next_seq < base) {
@@ -547,16 +593,27 @@ pub const Bridge = struct {
                     b.next_seq = base;
                 }
             }
-            const n = b.ring.peek(out[filled..]);
-            if (n > 0) {
-                b.ring.pop(n);
+            const remaining = out.len - filled;
+            const need_frames = (remaining + fb - 1) / fb;
+            if (b.ring.len >= fb) {
+                const avail_frames = b.ring.len / fb;
+                const take_frames = @min(avail_frames, need_frames);
+                const take_bytes = take_frames * fb;
+                const deliver = @min(remaining, take_bytes);
+                _ = b.ring.peekAt(0, out[filled..][0..deliver]);
+                if (take_bytes > deliver) {
+                    _ = b.ring.peekAt(deliver, b.carry[0 .. take_bytes - deliver]);
+                    b.carry_len = take_bytes - deliver;
+                    b.carry_silence = false;
+                }
+                b.ring.pop(take_bytes);
                 if (b.base_seq) |base| {
-                    b.base_seq = satAdd(base, n / (channels * 2));
+                    b.base_seq = satAdd(base, take_frames);
                     b.clipZeros(b.base_seq.?);
                 }
-                b.next_seq = satAdd(b.next_seq, n / (channels * 2));
-                b.stats.emitted += n;
-                filled += n;
+                b.next_seq = satAdd(b.next_seq, take_frames);
+                b.stats.emitted += deliver;
+                filled += deliver;
                 b.flushPending();
                 continue;
             }
@@ -567,10 +624,16 @@ pub const Bridge = struct {
                     continue;
                 }
                 const hole_frames = seq - b.next_seq;
-                const take_frames: u64 = @min(hole_frames, @as(u64, @intCast((out.len - filled) / (channels * 2))));
-                const take: usize = @as(usize, @intCast(take_frames)) * channels * 2;
-                @memset(out[filled..][0..take], 0);
-                b.stats.silence += take;
+                const take_frames: u64 = @min(hole_frames, need_frames);
+                const take_bytes: usize = @as(usize, @intCast(take_frames)) * fb;
+                const deliver = @min(remaining, take_bytes);
+                @memset(out[filled..][0..deliver], 0);
+                if (take_bytes > deliver) {
+                    @memset(b.carry[0 .. take_bytes - deliver], 0);
+                    b.carry_len = take_bytes - deliver;
+                    b.carry_silence = true;
+                }
+                b.stats.silence += deliver;
                 if (take_frames == hole_frames) {
                     b.stats.skipped_frames += hole_frames;
                     b.next_seq = seq;
@@ -579,15 +642,21 @@ pub const Bridge = struct {
                 } else {
                     b.next_seq = satAdd(b.next_seq, take_frames);
                 }
-                filled += take;
+                filled += deliver;
                 continue;
             }
-            break;
-        }
-        if (filled < out.len) {
-            @memset(out[filled..], 0);
-            b.stats.silence += out.len - filled;
-            b.next_seq = satAdd(b.next_seq, (out.len - filled) / (channels * 2));
+            // Underrun: finish the requested chunk and any partial frame with counted silence.
+            const take_bytes = need_frames * fb;
+            const deliver = remaining;
+            @memset(out[filled..][0..deliver], 0);
+            if (take_bytes > deliver) {
+                @memset(b.carry[0 .. take_bytes - deliver], 0);
+                b.carry_len = take_bytes - deliver;
+                b.carry_silence = true;
+            }
+            b.stats.silence += deliver;
+            b.next_seq = satAdd(b.next_seq, need_frames);
+            filled += deliver;
         }
         return out.len;
     }
@@ -1183,6 +1252,59 @@ test "breaker: pre-playout rewind overlapping the ring start prepends only the n
     try std.testing.expectEqual(@as(i16, 719), frameAt(&chunk, 479));
     _ = bridge.drain(&chunk);
     try std.testing.expectEqual(@as(i16, 720), frameAt(&chunk, 0));
+}
+
+test "breaker: non-frame-aligned drain chunks preserve frame alignment and bytes" {
+    var storage: [64 * 1024]u8 = undefined;
+    var b: Bridge = .initWithAllocator(std.testing.allocator, storage[0..]);
+    defer b.deinit();
+    var payload: [4 * channels * 2]u8 = undefined;
+    for (0..4) |i| {
+        const v: i16 = @intCast(100 + i);
+        std.mem.writeInt(i16, payload[i * channels * 2 ..][0..2], v, .little);
+        std.mem.writeInt(i16, payload[i * channels * 2 + 2 ..][0..2], v, .little);
+    }
+    b.ingest(0, &payload);
+    var heard: [4 * channels * 2]u8 = undefined;
+    const chunk_lens = [_]usize{ 1, 3, 7, 5 };
+    var at: usize = 0;
+    for (chunk_lens) |len| {
+        _ = b.drain(heard[at..][0..len]);
+        at += len;
+        try std.testing.expectEqual(@as(usize, 0), b.ring.len % (channels * 2));
+        try std.testing.expectEqual(b.base_seq.?, b.next_seq);
+    }
+    try std.testing.expectEqualSlices(u8, &payload, &heard);
+    try std.testing.expectEqual(@as(u64, payload.len), b.stats.emitted);
+}
+
+test "breaker: 513 disjoint pre-playout gaps each accept late audio" {
+    const cap_bytes: usize = 960000;
+    const storage = try std.testing.allocator.alloc(u8, cap_bytes);
+    defer std.testing.allocator.free(storage);
+    var b: Bridge = .initWithAllocator(std.testing.allocator, storage);
+    defer b.deinit();
+    var p: [max_payload]u8 = undefined;
+    const w: u64 = 240;
+    var seq: u64 = 200000;
+    for (0..w * channels * 2) |i| p[i] = 1;
+    b.ingest(seq, p[0 .. w * channels * 2]);
+    var k: usize = 1;
+    while (k <= 513) : (k += 1) {
+        seq = 200000 - 241 * @as(u64, @intCast(k));
+        for (0..w * channels * 2) |i| p[i] = @intCast(2 + (k % 20));
+        b.ingest(seq, p[0 .. w * channels * 2]);
+    }
+    // The 513th gap is [seq+w, seq+w+1); its span must still be remembered.
+    const gap_seq = seq + w;
+    std.mem.writeInt(i16, p[0..2], 777, .little);
+    std.mem.writeInt(i16, p[2..4], 777, .little);
+    b.ingest(gap_seq, p[0 .. 1 * channels * 2]);
+    const frames: usize = 514 * 241;
+    const out = try std.testing.allocator.alloc(u8, frames * channels * 2);
+    defer std.testing.allocator.free(out);
+    _ = b.drain(out);
+    try std.testing.expectEqual(@as(i16, 777), frameAt(out, w));
 }
 
 fn checkPermutation(order: []const usize, present: u8) !void {
