@@ -7,6 +7,8 @@
 //! The bridge holds the samples in a fixed ring buffer (default: 5 seconds at 48 kHz stereo).
 //! Playout (`drain`) is what the speaker link pulls; while the link is down the caller simply does
 //! not drain, so a gap shorter than the buffer loses no audio: the samples wait in the ring.
+//! An empty ring underruns with silence without consuming sequence numbers, so a sender pause,
+//! once or mid-stream, does not drop the audio after it.
 //! A playing computer that outruns a full ring loses the oldest samples, never memory.
 //!
 //! The bridge is generic over the world it talks to, like `reconcile`: any value with
@@ -646,6 +648,8 @@ pub const Bridge = struct {
                 continue;
             }
             // Underrun: finish the requested chunk and any partial frame with counted silence.
+            // Do not advance `next_seq`: there is no evidence of a lost datagram, and a sender
+            // pause must not burn frame numbers the sender will use when it resumes.
             const take_bytes = need_frames * fb;
             const deliver = remaining;
             @memset(out[filled..][0..deliver], 0);
@@ -655,7 +659,6 @@ pub const Bridge = struct {
                 b.carry_silence = true;
             }
             b.stats.silence += deliver;
-            b.next_seq = satAdd(b.next_seq, need_frames);
             filled += deliver;
         }
         return out.len;
@@ -1635,6 +1638,59 @@ test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
         } else try std.testing.expectEqual(@as(u8, 0), byte);
     }
     try std.testing.expectEqual(@as(usize, 3840), count);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datagrams" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48001) };
+    var sink_buf: [512 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    var payload: [max_payload]u8 = undefined;
+    @memset(&payload, 'A');
+    var wire: [max_datagram]u8 = undefined;
+    // 200 ms at 1x, a 300 ms pause, then 200 ms continuing the same sequence.
+    var seq: u64 = 0;
+    for (0..2) |part| {
+        if (part == 1) try io.sleep(.fromMilliseconds(300), .awake);
+        for (0..20) |_| {
+            try sender.send(io, &addr, try Datagram.encode(&wire, seq, &payload));
+            seq += 480;
+            try io.sleep(.fromMilliseconds(10), .awake);
+        }
+    }
+    try io.sleep(.fromMilliseconds(300), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    var count: usize = 0;
+    for (heard) |byte| {
+        if (byte == 'A') {
+            count += 1;
+        } else try std.testing.expectEqual(@as(u8, 0), byte);
+    }
+    try std.testing.expectEqual(@as(usize, 76800), count);
     try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 

@@ -41,7 +41,9 @@ speaker is touched. The sent pattern is 3840 `A` bytes (one 20 ms chunk): the re
 60 ms lead before starting playout and flushes a shorter tail after 60 ms of quiet, so removing
 zeros leaves exactly the 3840 `A` bytes if the sender worked. A sender pause longer than that
 flush keeps its later datagrams: before a full lead arrives, playout never advances the sequence
-over silence, so the next datagram continues after the flushed bytes instead of being dropped.
+over silence, so the next datagram continues after the flushed bytes instead of being dropped. The
+same holds after playout has started: an empty ring underruns with counted silence without moving
+the sequence, so a mid-stream sender pause longer than 60 ms keeps the audio sent after it.
 Run it with:
 
 ```sh
