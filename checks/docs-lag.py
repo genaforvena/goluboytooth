@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The README keeps up with the code. Exit 2 when Python code committed over an hour ago is newer than
-the last change to README.md and has been waiting that long, 3 if undecidable. Other files under docs/ do not count: authors edit
+"""The README keeps up with the code. Exit 2 when Python or Zig code committed over an hour ago is
+newer than the last change to README.md and has been waiting that long, 3 if undecidable. Other files under docs/ do not count: authors edit
 them as they go, which would hide a front page that no longer tells the truth."""
 import argparse
 import subprocess
@@ -23,7 +23,7 @@ def main() -> int:
     try:
         readme = subprocess.run(["git", "-C", repo, "log", "-1", "--format=%H", "--", "README.md"],
                                 capture_output=True, text=True, timeout=60, check=True).stdout.strip()
-        waiting = times(repo, f"{readme}..HEAD" if readme else "HEAD", "--", "*.py")
+        waiting = times(repo, f"{readme}..HEAD" if readme else "HEAD", "--", "*.py", "*.zig")
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"UNKNOWN: {exc}")
         return 3
