@@ -10,6 +10,9 @@ const Io = std.Io;
 const dbus = @import("dbus.zig");
 const reconcile = @import("reconcile.zig");
 
+/// The profile that carries sound to a speaker (A2DP sink).
+const audio_sink = "0000110b-0000-1000-8000-00805f9b34fb";
+
 pub const Bluez = struct {
     io: Io,
     /// The speaker, as BlueZ writes it: six hex pairs with colons.
@@ -38,7 +41,9 @@ pub const Bluez = struct {
             .destination = "org.bluez",
             .path = path_buf[0..path.len],
             .interface = "org.bluez.Device1",
-            .member = "Connect",
+            // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
+            .member = if (found.link) "ConnectProfile" else "Connect",
+            .arg = if (found.link) audio_sink else null,
         }, b.buf);
     }
 
@@ -60,6 +65,8 @@ pub const Bluez = struct {
 
 const Found = struct {
     path: ?[]const u8,
+    /// The radio link is up, with or without sound.
+    link: bool,
     observed: reconcile.Observed,
 };
 
@@ -148,7 +155,7 @@ fn find(body: dbus.Cursor, address: []const u8) !Found {
         if (p.is("org.bluez.Device1", "Connected")) link = try p.boolean();
     }
     seen.connected = link and audio;
-    return .{ .path = path, .observed = seen };
+    return .{ .path = path, .link = link, .observed = seen };
 }
 
 // Made up, and written in two halves so the leak check does not take it for a real one.
@@ -164,6 +171,7 @@ const World = struct {
     refuses: bool = false,
     silent: bool = false,
     connects: u32 = 0,
+    profile_connects: u32 = 0,
 
     fn objects(w: World, b: *dbus.Builder) !void {
         const all = try openArray(b);
@@ -287,6 +295,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         serial += 1;
         const len = std.mem.alignForward(u32, std.mem.readInt(u32, fixed[12..16], .little), 8);
         const fields = try in.take(len);
+        const sent = try in.take(std.mem.readInt(u32, fixed[4..8], .little));
         var reply: [2048]u8 = undefined;
         var body: [1024]u8 = undefined;
         var b: dbus.Builder = .{ .buf = &body };
@@ -295,10 +304,14 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
             sig = "a{oa{sa{sv}}}";
             try w.objects(&b);
+        } else if (std.mem.find(u8, fields, "ConnectProfile") != null) {
+            w.profile_connects += 1;
+            if (std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
         } else if (std.mem.find(u8, fields, "Device1") != null) {
             w.connects += 1;
             if (w.silent) continue;
-            if (w.refuses) kind = 3 else {
+            // As BlueZ does: `Connect` on a link that is already up is refused.
+            if (w.refuses or w.link) kind = 3 else {
                 w.link = true;
                 w.audio = true;
             }
@@ -352,6 +365,13 @@ test "a pass over the bus connects the speaker" {
     var w: World = .{};
     try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.connects);
+}
+
+test "a link without sound gets the audio profile connected" {
+    var w: World = .{ .link = true };
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
+    try std.testing.expectEqual(1, w.profile_connects);
+    try std.testing.expectEqual(0, w.connects);
 }
 
 test "a refused connect is unreachable" {

@@ -14,6 +14,8 @@ pub const Call = struct {
     path: []const u8,
     interface: []const u8,
     member: []const u8,
+    /// The one string argument, if the method takes one.
+    arg: ?[]const u8 = null,
 };
 
 pub const Reply = struct {
@@ -189,7 +191,7 @@ const method_call = 1;
 const method_return = 2;
 const error_reply = 3;
 
-/// A method call with no arguments, which is all we make.
+/// A method call with at most one string argument, which is all we make.
 pub fn encodeCall(buf: []u8, serial: u32, call: Call) error{NoSpace}![]const u8 {
     var b: Builder = .{ .buf = buf };
     try b.bytes(&.{ 'l', method_call, 0, 1 });
@@ -201,8 +203,19 @@ pub fn encodeCall(buf: []u8, serial: u32, call: Call) error{NoSpace}![]const u8 
     try b.field(2, "s", call.interface);
     try b.field(3, "s", call.member);
     try b.field(6, "s", call.destination);
+    if (call.arg != null) {
+        try b.alignTo(8);
+        try b.bytes(&.{8});
+        try b.signature("g");
+        try b.signature("s");
+    }
     std.mem.writeInt(u32, buf[12..16], @intCast(b.len - start), .little);
     try b.alignTo(8);
+    if (call.arg) |arg| {
+        const body = b.len;
+        try b.string(arg);
+        std.mem.writeInt(u32, buf[4..8], @intCast(b.len - body), .little);
+    }
     return buf[0..b.len];
 }
 
@@ -339,6 +352,15 @@ test "a method call is marshalled as the specification says" {
         "\x03\x01s\x00" ++ "\x01\x00\x00\x00M\x00" ++ "\x00\x00\x00\x00\x00\x00" ++
         "\x06\x01s\x00" ++ "\x03\x00\x00\x00d.e\x00" ++ "\x00\x00\x00\x00";
     try std.testing.expectEqualSlices(u8, expected, sent);
+}
+
+test "a string argument is marshalled as the body" {
+    var buf: [256]u8 = undefined;
+    const sent = try encodeCall(&buf, 1, .{ .destination = "d.e", .path = "/p", .interface = "i.f", .member = "M", .arg = "xy" });
+    const h: Header = try .parse(sent[0..16]);
+    try std.testing.expectEqual(7, h.body_len);
+    try std.testing.expectEqual(16 + std.mem.alignForward(u32, h.fields_len, 8) + h.body_len, sent.len);
+    try std.testing.expectEqualSlices(u8, "\x02\x00\x00\x00xy\x00", sent[sent.len - 7 ..]);
 }
 
 test "truncated and nonsense values are refused, not read past" {
