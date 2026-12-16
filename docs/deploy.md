@@ -39,7 +39,10 @@ leaves the speaker alone, removing it restores `true` without restarting the ser
 Check the receiver/sender path on loopback; status `connected` lets the bridge drain, and no
 speaker is touched. The sent pattern is 3840 `A` bytes (one 20 ms chunk): the receiver buffers a
 60 ms lead before starting playout and flushes a shorter tail after 60 ms of quiet, so removing
-zeros leaves exactly the 3840 `A` bytes if the sender worked:
+zeros leaves exactly the 3840 `A` bytes if the sender worked. A sender pause longer than that
+flush keeps its later datagrams: before a full lead arrives, playout never advances the sequence
+over silence, so the next datagram continues after the flushed bytes instead of being dropped.
+Run it with:
 
 ```sh
 tmp=$(mktemp -d)

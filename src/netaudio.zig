@@ -748,6 +748,11 @@ pub const UdpServer = struct {
         const prebuffer_bytes: usize = @as(usize, s.prebuffer_ms) * sample_rate * frame_bytes / 1000;
         const idle_limit_ns: i96 = @as(i96, s.idle_flush_ms) * std.time.ns_per_ms;
         var last_rx_ns: i96 = Io.Clock.awake.now(s.io).nanoseconds;
+        // True once the ring has held the full playout lead. Before that, silence chunks are
+        // written to the output without advancing the bridge's sequence, and a quiet sender
+        // flushes only the bytes actually buffered: a sender pause longer than idle_flush_ms
+        // must not burn sequence numbers on speculative silence and drop its next datagram.
+        var started = false;
         while (true) {
             const started_ns = Io.Clock.awake.now(s.io).nanoseconds;
             var got_datagram = false;
@@ -766,15 +771,17 @@ pub const UdpServer = struct {
             const now_ns = Io.Clock.awake.now(s.io).nanoseconds;
             if (got_datagram) last_rx_ns = now_ns;
             if (s.speaker_up(s.link_ctx)) {
-                // Before playout starts, hold until the lead is buffered; flush a short tail
-                // only after the sender has gone quiet, never mid-stream.
-                const wait_lead = !bridge.played and bridge.ring.len > 0 and
-                    bridge.ring.len < prebuffer_bytes and now_ns - last_rx_ns < idle_limit_ns;
-                const wait_first = !bridge.played and bridge.ring.len == 0;
-                if (wait_lead or wait_first) {
-                    @memset(&chunk, 0);
-                } else {
+                if (!started and bridge.ring.len >= prebuffer_bytes) started = true;
+                if (started) {
                     _ = bridge.drain(&chunk);
+                } else if (now_ns - last_rx_ns >= idle_limit_ns and bridge.ring.len > 0) {
+                    // Flush only real frames; pad the rest of the chunk with silence without
+                    // consuming sequence numbers.
+                    const flush_len = @min(bridge.ring.len - bridge.ring.len % frame_bytes, chunk.len);
+                    _ = bridge.drain(chunk[0..flush_len]);
+                    @memset(chunk[flush_len..], 0);
+                } else {
+                    @memset(&chunk, 0);
                 }
                 try s.out.writeAll(&chunk);
                 try s.out.flush();
@@ -1582,6 +1589,53 @@ test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
         } else try std.testing.expectEqual(@as(u8, 0), byte);
     }
     try std.testing.expectEqual(@as(usize, 3840), count);
+}
+
+test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47999) };
+    var sink_buf: [512 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    // First 1920 `A` bytes, a 120 ms sender pause (> idle_flush_ms), then the next 1920.
+    var payload: [1920]u8 = undefined;
+    @memset(&payload, 'A');
+    var wire: [max_datagram]u8 = undefined;
+    try sender.send(io, &addr, try Datagram.encode(&wire, 0, &payload));
+    try io.sleep(.fromMilliseconds(120), .awake);
+    try sender.send(io, &addr, try Datagram.encode(&wire, 480, &payload));
+    try io.sleep(.fromMilliseconds(300), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    var count: usize = 0;
+    for (heard) |byte| {
+        if (byte == 'A') {
+            count += 1;
+        } else try std.testing.expectEqual(@as(u8, 0), byte);
+    }
+    try std.testing.expectEqual(@as(usize, 3840), count);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
 test "prebuffer: a 1x live stream loses no frames" {
