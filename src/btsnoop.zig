@@ -312,6 +312,19 @@ test "lists connects, disconnects and failures" {
     );
 }
 
+test "the speaker ends a link itself, remote user terminated, and the next connect is listed" {
+    // Replays the failure in the 2026-12-16 03:24 recording: a link up for six seconds, dropped by
+    // the speaker (reason 0x13), then a new one. Shaped like the capture, with no address in it.
+    const remote_terminated = "\x05\x04\x00\x0b\x00\x13";
+    try expectReport(monitor_header ++ record(3, connect_event, 14, 0) ++ record(3, remote_terminated, 20, 0) ++ record(3, connect_event, 35, 0), true,
+        \\1970-01-01T00:00:14.000Z connect handle=11
+        \\1970-01-01T00:00:20.000Z disconnect handle=11 reason=0x13 (remote user terminated)
+        \\1970-01-01T00:00:35.000Z connect handle=11
+        \\cap: 3 link events in records from 1970-01-01T00:00:14.000Z to 1970-01-01T00:00:35.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\
+    );
+}
+
 test "a cut between records never reads as covering what was cut off" {
     // The disconnect at second 9 is lost; the output must stop its claim at second 1.
     try expectReport(monitor_header ++ record(3, connect_event, 1, 0), true,
