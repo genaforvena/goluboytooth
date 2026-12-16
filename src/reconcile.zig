@@ -178,6 +178,23 @@ test "kill at any step, then a fresh loop from the same world converges within 3
     }
 }
 
+test "radio off then on: connected again within 60 seconds, with nobody touching it" {
+    var f: Fake = .{};
+    run(&f);
+    // Powering the radio off takes the link down with it.
+    f.powered = false;
+    f.connected_at = null;
+    f.stop_at = f.now + 30;
+    run(&f);
+    try std.testing.expectEqual(Status.adapter_off, f.last.?);
+    f.powered = true;
+    f.reported_at = null;
+    const on = f.now;
+    f.stop_at = on + 60;
+    run(&f);
+    try std.testing.expect(f.reported_at.? - on <= 60);
+}
+
 test "a connected speaker is left alone" {
     var f: Fake = .{ .connected_at = 0 };
     run(&f);
