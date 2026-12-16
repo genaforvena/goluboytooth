@@ -273,7 +273,7 @@ fn writePairing(w: *Writer, events: []const Event, index: usize) Writer.Error!vo
     }
 }
 
-fn writeDropEvents(w: *Writer, result: Result) Writer.Error!void {
+fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Error!void {
     var counts: [256]u32 = @splat(0);
     var links: u32 = 0;
     var drops: u32 = 0;
@@ -322,7 +322,11 @@ fn writeDropEvents(w: *Writer, result: Result) Writer.Error!void {
         if (!closed and result.final_us != null) {
             try writeTime(w, e.time_us);
             try w.print(" still-up handle={d} up=", .{e.handle});
-            try span(w, e.time_us, result.final_us);
+            if (times_reliable) {
+                try span(w, e.time_us, result.final_us);
+            } else {
+                try w.writeAll("unknown");
+            }
             try w.writeAll(" (as far as the records go)\n");
         }
     }
@@ -339,7 +343,8 @@ fn writeDropEvents(w: *Writer, result: Result) Writer.Error!void {
 }
 
 pub fn dropsReport(w: *Writer, name: []const u8, result: Result) Writer.Error!bool {
-    try writeDropEvents(w, result);
+    const reliable = !result.problems.contains(.time_reversed) and !result.problems.contains(.bad_timestamp);
+    try writeDropEvents(w, result, reliable);
     var problems = result.problems;
     const clean = problems.count() == 0;
     if (!clean) {
@@ -428,8 +433,9 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
         if (r.final_us != null) prev_final = r.final_us;
     }
     const clean = problems.count() == 0 and !out_of_order;
+    const reliable = !problems.contains(.time_reversed) and !problems.contains(.bad_timestamp) and !out_of_order;
     const combined: Result = .{ .events = events.items, .problems = .empty, .first_us = first_us, .final_us = final_us };
-    try writeDropEvents(w, combined);
+    try writeDropEvents(w, combined, reliable);
     if (out_of_order) try w.writeAll("UNKNOWN: files are not in time order; pairing and span are unreliable\n");
     for (names, results) |name, r| {
         if (r.problems.count() != 0) {
@@ -771,6 +777,24 @@ test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
     const data = monitor_header ++ record(3, connect_event, 100, 0) ++ record(3, disconnect_event, 10, 0);
     try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "UNKNOWN cap: record timestamps go backwards") != null);
+}
+
+test "still-up in a reversed file prints up=unknown, never a definite span" {
+    // Breaker nuance on 943c59c: final_us is now the max record time, so a reversed
+    // file printed a definite still-up up=20s while UNKNOWN/exit 3. Ordering is
+    // unreliable, so the span must be unknown; a clean still-up stays definite.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, failed_event, 20, 0) ++ record(3, failed_event, 10, 0);
+    try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=unknown") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "still-up handle=11 up=20s") == null);
+    var w2: Writer = .fixed(&buffer);
+    const clean_data = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, failed_event, 20, 0);
+    try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), clean_data)));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "still-up handle=11 up=20s") != null);
 }
 
 test "dropsReport survives mutated bytes" {
