@@ -372,9 +372,11 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
         // link of that adapter, opened before this file, with an ending now.
         for (r.closes) |close| {
             var local: std.ArrayList(struct { adapter: u16, handle: u16 }) = .empty;
-            for (events.items[0 .. offset + close.at]) |e| {
+            for (events.items[0 .. offset + close.at], 0..) |e, at| {
                 switch (e.kind) {
-                    .connect => try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle }),
+                    // Only links opened in an earlier file need a synthesized ending:
+                    // decode already ended the ones this file opened.
+                    .connect => if (at < offset) try local.append(arena, .{ .adapter = e.adapter, .handle = e.handle }),
                     .disconnect, .controller_closed => {
                         for (local.items, 0..) |link, li| {
                             if (link.adapter == e.adapter and link.handle == e.handle) {
@@ -706,6 +708,33 @@ test "drops over many files pairs a cross-file controller close, and flags rever
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN: files are not in time order") != null);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:02:00.000Z to 1970-01-01T00:00:00.000Z") == null);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:03:00.000Z") != null);
+}
+
+test "drops over many files does not double a same-file controller close" {
+    // A close in file b kills the file-a link (decode cannot pair it, dropsReportFiles must)
+    // and a link opened in file b itself (decode already ended it). Synthesizing both pairs
+    // the file-b link twice: a spurious controller-closed with up=unknown and drops=3.
+    const connect22 = "\x03\x0b\x00\x16\x00" ++ nul[0..6] ++ "\x01\x00";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const alloc = arena.allocator();
+    const data_a = monitor_header ++ record(3, connect_event, 0, 0);
+    const data_b = monitor_header ++ record(3, connect22, 60, 0) ++ record(9, "", 120, 0);
+    const results = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &results));
+    try testing.expectEqualStrings(
+        \\1970-01-01T00:00:00.000Z connect handle=11
+        \\1970-01-01T00:01:00.000Z connect handle=22
+        \\1970-01-01T00:02:00.000Z controller-closed handle=11 up=2m00s
+        \\1970-01-01T00:02:00.000Z controller-closed handle=22 up=1m00s
+        \\total: 2 links, 2 drops; distinct reasons: none
+        \\a: records from 1970-01-01T00:00:00.000Z to 1970-01-01T00:00:00.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\b: records from 1970-01-01T00:01:00.000Z to 1970-01-01T00:02:00.000Z; UNKNOWN after that (btsnoop has no end marker)
+        \\combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:02:00.000Z; gaps between files are UNKNOWN unless a record covers them
+        \\
+    , w.buffered());
 }
 
 test "dropsReport survives mutated bytes" {
