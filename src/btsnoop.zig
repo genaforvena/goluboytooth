@@ -62,7 +62,7 @@ pub const Close = struct { adapter: u16, time_us: ?i64, at: usize };
 pub const Result = struct {
     events: []const Event,
     problems: std.EnumSet(Problem),
-    /// Times of the first and last whole record with a readable timestamp.
+    /// Times of the earliest and latest whole record with a readable timestamp.
     first_us: ?i64 = null,
     final_us: ?i64 = null,
     /// Controller closes (opcode 1/9) seen, in order. decode synthesizes a
@@ -155,9 +155,11 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
             time_us = null;
         };
         if (time_us) |t| {
-            if (result.first_us == null) result.first_us = t;
-            if (result.final_us) |p| if (t < p) result.problems.insert(.time_reversed);
-            result.final_us = t;
+            if (result.first_us) |f| result.first_us = @min(f, t) else result.first_us = t;
+            if (result.final_us) |p| {
+                if (t < p) result.problems.insert(.time_reversed);
+                result.final_us = @max(p, t);
+            } else result.final_us = t;
         } else result.problems.insert(.bad_timestamp);
         if (drops != 0) result.problems.insert(.recorder_dropped);
 
@@ -711,6 +713,24 @@ test "drops over many files pairs a cross-file controller close, and flags rever
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN: files are not in time order") != null);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:02:00.000Z to 1970-01-01T00:00:00.000Z") == null);
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:03:00.000Z") != null);
+}
+test "drops over many files: a reversed file's span uses its true extremes, never understates" {
+    // Builder's attack on 5dee2a1: first_us/final_us were first/last record times, so a
+    // file reversed at its tail (connect@70s, disconnect@80s, benign@60s) made the
+    // combined span end at 60s — before records already printed. Spans are now earliest/
+    // latest record times; the file is still UNKNOWN via time_reversed.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const alloc = arena.allocator();
+    const data_a = monitor_header ++ record(3, connect_event, 0, 0) ++ record(3, disconnect_event, 50, 0);
+    const data_b = monitor_header ++ record(3, connect_event, 70, 0) ++ record(3, disconnect_event, 80, 0) ++ record(0, "\x00\x00", 60, 0);
+    const results = [_]Result{ try decode(alloc, data_a), try decode(alloc, data_b) };
+    try testing.expect(!try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &results));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "UNKNOWN b: record timestamps go backwards") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "b: records from 1970-01-01T00:01:00.000Z to 1970-01-01T00:01:20.000Z") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:01:20.000Z") != null);
 }
 
 test "drops over many files does not double a same-file controller close" {
