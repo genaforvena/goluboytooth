@@ -1,0 +1,370 @@
+//! BlueZ as the reconcile loop sees it: `observe`, `connect`, `sleep` for one speaker.
+//!
+//! Every question and every connect uses a fresh bus connection with a deadline, so nothing is
+//! carried from one pass to the next.
+//!
+//! "Connected" means there is sound to be had: BlueZ reports the device connected and has an audio
+//! transport (A2DP) for it. A bare radio link is not enough.
+const std = @import("std");
+const Io = std.Io;
+const dbus = @import("dbus.zig");
+const reconcile = @import("reconcile.zig");
+
+/// A try that takes longer is given up, so that two tries and the pause between them stay within
+/// the 30 seconds promised: 10 + 10 + 10.
+pub const connect_s = 10;
+const observe_s = 5;
+
+pub const Bluez = struct {
+    io: Io,
+    /// The speaker, as BlueZ writes it: six hex pairs with colons.
+    address: []const u8,
+    /// Scratch space for replies; 256 KiB is plenty for a house.
+    buf: []u8,
+    bus: []const u8 = dbus.system_bus,
+    connect_timeout_s: i64 = connect_s,
+
+    pub fn observe(b: *Bluez) !reconcile.Observed {
+        var c: dbus.Connection = try .open(b.io, b.bus, observe_s, b.buf);
+        defer c.close();
+        return (try b.look(&c)).observed;
+    }
+
+    pub fn connect(b: *Bluez) !void {
+        var c: dbus.Connection = try .open(b.io, b.bus, b.connect_timeout_s, b.buf);
+        defer c.close();
+        const found = try b.look(&c);
+        // The path points into `buf`, which the next reply overwrites.
+        var path_buf: [256]u8 = undefined;
+        const path = found.path orelse return error.NoDevice;
+        if (path.len > path_buf.len) return error.BadMessage;
+        @memcpy(path_buf[0..path.len], path);
+        _ = try c.call(.{
+            .destination = "org.bluez",
+            .path = path_buf[0..path.len],
+            .interface = "org.bluez.Device1",
+            .member = "Connect",
+        }, b.buf);
+    }
+
+    pub fn sleep(b: *Bluez, seconds: u32) !void {
+        try b.io.sleep(.fromSeconds(seconds), .awake);
+    }
+
+    fn look(b: *Bluez, c: *dbus.Connection) !Found {
+        const reply = try c.call(.{
+            .destination = "org.bluez",
+            .path = "/",
+            .interface = "org.freedesktop.DBus.ObjectManager",
+            .member = "GetManagedObjects",
+        }, b.buf);
+        if (!std.mem.eql(u8, reply.signature, "a{oa{sa{sv}}}")) return error.BadMessage;
+        return find(reply.cursor(), b.address);
+    }
+};
+
+const Found = struct {
+    path: ?[]const u8,
+    observed: reconcile.Observed,
+};
+
+const Property = struct {
+    object: []const u8,
+    interface: []const u8,
+    name: []const u8,
+    signature: []const u8,
+    value: dbus.Cursor,
+
+    fn is(p: Property, interface: []const u8, name: []const u8) bool {
+        return std.mem.eql(u8, p.interface, interface) and std.mem.eql(u8, p.name, name);
+    }
+
+    fn boolean(p: Property) !bool {
+        if (!std.mem.eql(u8, p.signature, "b")) return error.BadMessage;
+        var v = p.value;
+        return try v.uint32() != 0;
+    }
+
+    fn text(p: Property) ![]const u8 {
+        if (!std.mem.eql(u8, p.signature, "s") and !std.mem.eql(u8, p.signature, "o")) return error.BadMessage;
+        var v = p.value;
+        return v.string();
+    }
+};
+
+/// Every property of every object in a GetManagedObjects reply.
+const Properties = struct {
+    c: dbus.Cursor,
+    objects_end: ?usize = null,
+    interfaces_end: usize = 0,
+    properties_end: usize = 0,
+    object: []const u8 = "",
+    interface: []const u8 = "",
+
+    fn next(it: *Properties) !?Property {
+        const c = &it.c;
+        const end = it.objects_end orelse end: {
+            it.objects_end = try c.array(8);
+            break :end it.objects_end.?;
+        };
+        while (c.pos >= it.properties_end) {
+            if (c.pos >= it.interfaces_end) {
+                if (c.pos >= end) return null;
+                try c.alignTo(8);
+                it.object = try c.string();
+                it.interfaces_end = try c.array(8);
+            } else {
+                try c.alignTo(8);
+                it.interface = try c.string();
+                it.properties_end = try c.array(8);
+            }
+        }
+        try c.alignTo(8);
+        const name = try c.string();
+        const signature = try c.signature();
+        const value = c.*;
+        try c.skip(signature);
+        return .{ .object = it.object, .interface = it.interface, .name = name, .signature = signature, .value = value };
+    }
+};
+
+/// The path of the device with this address, and what is true of it now.
+fn find(body: dbus.Cursor, address: []const u8) !Found {
+    var path: ?[]const u8 = null;
+    var it: Properties = .{ .c = body };
+    while (try it.next()) |p| {
+        if (p.is("org.bluez.Device1", "Address") and std.ascii.eqlIgnoreCase(try p.text(), address)) path = p.object;
+    }
+
+    var seen: reconcile.Observed = .{ .powered = false, .bonded = false, .connected = false };
+    var link = false;
+    var audio = false;
+    it = .{ .c = body };
+    while (try it.next()) |p| {
+        if (p.is("org.bluez.Adapter1", "Powered")) {
+            // The adapter the speaker is bonded to; with no speaker known, any adapter.
+            const ours = if (path) |d| d.len > p.object.len and std.mem.startsWith(u8, d, p.object) and d[p.object.len] == '/' else true;
+            if (ours and try p.boolean()) seen.powered = true;
+        }
+        const d = path orelse continue;
+        if (p.is("org.bluez.MediaTransport1", "Device") and std.mem.eql(u8, try p.text(), d)) audio = true;
+        if (!std.mem.eql(u8, p.object, d)) continue;
+        if (p.is("org.bluez.Device1", "Paired")) seen.bonded = try p.boolean();
+        if (p.is("org.bluez.Device1", "Connected")) link = try p.boolean();
+    }
+    seen.connected = link and audio;
+    return .{ .path = path, .observed = seen };
+}
+
+// Made up, and written in two halves so the leak check does not take it for a real one.
+const speaker = "02:00:00" ++ ":" ++ "00:00:01";
+const device = "/org/bluez/hci0/dev_x";
+
+/// What the fake BlueZ knows.
+const World = struct {
+    powered: bool = true,
+    paired: bool = true,
+    link: bool = false,
+    audio: bool = false,
+    refuses: bool = false,
+    silent: bool = false,
+    connects: u32 = 0,
+
+    fn objects(w: World, b: *dbus.Builder) !void {
+        const all = try openArray(b);
+        {
+            const o = try openObject(b, "/org/bluez/hci0");
+            const i = try openObject(b, "org.bluez.Adapter1");
+            // A property of a type we do not read, to be stepped over.
+            try property(b, "UUIDs", "as");
+            const uuids = try openArray4(b);
+            try b.string("abc");
+            closeArray(b, uuids);
+            try boolProperty(b, "Powered", w.powered);
+            closeArray(b, i);
+            closeArray(b, o);
+        }
+        {
+            const o = try openObject(b, device);
+            const i = try openObject(b, "org.bluez.Device1");
+            try property(b, "Address", "s");
+            try b.string(speaker);
+            try boolProperty(b, "Paired", w.paired);
+            try boolProperty(b, "Connected", w.link);
+            closeArray(b, i);
+            closeArray(b, o);
+        }
+        if (w.audio) {
+            const o = try openObject(b, device ++ "/fd0");
+            const i = try openObject(b, "org.bluez.MediaTransport1");
+            try property(b, "Device", "o");
+            try b.string(device);
+            closeArray(b, i);
+            closeArray(b, o);
+        }
+        closeArray(b, all);
+    }
+};
+
+const Open = struct { len_at: usize, start: usize };
+
+fn openArray(b: *dbus.Builder) !Open {
+    try b.uint32(0);
+    const len_at = b.len - 4;
+    try b.alignTo(8);
+    return .{ .len_at = len_at, .start = b.len };
+}
+
+fn openArray4(b: *dbus.Builder) !Open {
+    try b.uint32(0);
+    return .{ .len_at = b.len - 4, .start = b.len };
+}
+
+fn closeArray(b: *dbus.Builder, a: Open) void {
+    std.mem.writeInt(u32, b.buf[a.len_at..][0..4], @intCast(b.len - a.start), .little);
+}
+
+/// A dictionary entry whose value is itself a dictionary.
+fn openObject(b: *dbus.Builder, key: []const u8) !Open {
+    try b.alignTo(8);
+    try b.string(key);
+    return openArray(b);
+}
+
+fn property(b: *dbus.Builder, name: []const u8, signature: []const u8) !void {
+    try b.alignTo(8);
+    try b.string(name);
+    try b.signature(signature);
+}
+
+fn boolProperty(b: *dbus.Builder, name: []const u8, v: bool) !void {
+    try property(b, name, "b");
+    try b.uint32(@intFromBool(v));
+}
+
+fn lookAt(w: World) !Found {
+    const S = struct {
+        var buf: [1024]u8 = undefined;
+    };
+    var b: dbus.Builder = .{ .buf = &S.buf };
+    try w.objects(&b);
+    return find(.{ .data = S.buf[0..b.len] }, speaker);
+}
+
+test "connected needs both the link and an audio transport" {
+    try std.testing.expect(!(try lookAt(.{ .link = true })).observed.connected);
+    try std.testing.expect(!(try lookAt(.{ .audio = true })).observed.connected);
+    const found = try lookAt(.{ .link = true, .audio = true });
+    try std.testing.expect(found.observed.connected and found.observed.bonded and found.observed.powered);
+    try std.testing.expectEqualStrings(device, found.path.?);
+}
+
+test "radio off, unpaired and unknown speakers are told apart" {
+    try std.testing.expect(!(try lookAt(.{ .powered = false })).observed.powered);
+    try std.testing.expect(!(try lookAt(.{ .paired = false })).observed.bonded);
+    var empty: [8]u8 = @splat(0);
+    const none = try find(.{ .data = &empty }, speaker);
+    try std.testing.expect(none.path == null and !none.observed.bonded and !none.observed.powered);
+}
+
+test "a reply cut short at any byte is an error, never a claim" {
+    var buf: [1024]u8 = undefined;
+    var b: dbus.Builder = .{ .buf = &buf };
+    try (World{ .link = true, .audio = true }).objects(&b);
+    for (0..b.len) |n| try std.testing.expectError(error.BadMessage, find(.{ .data = buf[0..n] }, speaker));
+}
+
+/// Serve one client: the login, then method calls until it hangs up.
+fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
+    const stream = try server.accept(io);
+    defer stream.close(io);
+    var in_buf: [1024]u8 = undefined;
+    var reader = stream.reader(io, &in_buf);
+    const in = &reader.interface;
+    var writer = stream.writer(io, &.{});
+    const out = &writer.interface;
+    _ = try in.takeDelimiterInclusive('\n');
+    try out.writeAll("OK 0123\r\n");
+    _ = try in.takeDelimiterInclusive('\n');
+    var serial: u32 = 0;
+    while (true) {
+        const fixed = (in.takeArray(16) catch return).*;
+        serial += 1;
+        const len = std.mem.alignForward(u32, std.mem.readInt(u32, fixed[12..16], .little), 8);
+        const fields = try in.take(len);
+        var reply: [2048]u8 = undefined;
+        var body: [1024]u8 = undefined;
+        var b: dbus.Builder = .{ .buf = &body };
+        var sig: []const u8 = "";
+        var kind: u8 = 2;
+        if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
+            sig = "a{oa{sa{sv}}}";
+            try w.objects(&b);
+        } else if (std.mem.find(u8, fields, "Device1") != null) {
+            w.connects += 1;
+            if (w.silent) continue;
+            if (w.refuses) kind = 3 else {
+                w.link = true;
+                w.audio = true;
+            }
+        }
+        var r: dbus.Builder = .{ .buf = &reply };
+        try r.bytes(&.{ 'l', kind, 0, 1 });
+        try r.uint32(@intCast(b.len));
+        try r.uint32(serial);
+        try r.uint32(0);
+        try r.bytes(&.{5});
+        try r.signature("u");
+        try r.uint32(std.mem.readInt(u32, fixed[8..12], .little));
+        try r.alignTo(8);
+        try r.bytes(&.{8});
+        try r.signature("g");
+        try r.signature(sig);
+        std.mem.writeInt(u32, reply[12..16], @intCast(r.len - 16), .little);
+        try r.alignTo(8);
+        try r.bytes(body[0..b.len]);
+        try out.writeAll(reply[0..r.len]);
+    }
+}
+
+/// Run one pass of the loop against a fake bus that serves the three connections it may make.
+fn passAgainst(w: *World, clients: usize, connect_timeout_s: i64) !reconcile.Status {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
+            for (0..n) |_| try serve(i, s, world);
+        }
+    };
+    var served = try io.concurrent(S.all, .{ io, &server, w, clients });
+    defer served.cancel(io) catch {};
+
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = connect_timeout_s };
+    const status = reconcile.pass(&bluez, true);
+    try served.await(io);
+    return status;
+}
+
+test "a pass over the bus connects the speaker" {
+    var w: World = .{};
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, connect_s));
+    try std.testing.expectEqual(1, w.connects);
+}
+
+test "a refused connect is unreachable" {
+    var w: World = .{ .refuses = true };
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 2, connect_s));
+}
+
+test "a connect that is never answered is given up" {
+    var w: World = .{ .silent = true };
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 2, 1));
+}

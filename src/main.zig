@@ -1,0 +1,100 @@
+//! `goluboytooth DEVICES.json`: keep the speaker named in the site file connected.
+//!
+//! The desired state is that file:
+//!
+//!     {"speaker": {"address": "..", "wanted": true}}
+//!
+//! `wanted` may be left out. The file is read again on every pass, so editing it takes effect without
+//! a restart. A line is printed when the status changes; it never carries the address.
+const std = @import("std");
+const bluez = @import("bluez.zig");
+const reconcile = @import("reconcile.zig");
+
+pub const Speaker = struct {
+    address: []const u8,
+    wanted: bool = true,
+};
+
+pub fn parse(arena: std.mem.Allocator, text: []const u8) !Speaker {
+    const Site = struct { speaker: Speaker };
+    const site = try std.json.parseFromSliceLeaky(Site, arena, text, .{ .ignore_unknown_fields = true });
+    if (site.speaker.address.len != 17) return error.BadAddress;
+    return site.speaker;
+}
+
+/// What the loop talks to: BlueZ for the facts, the site file for the wish.
+const House = struct {
+    io: std.Io,
+    file: []const u8,
+    bluez: bluez.Bluez,
+    out: *std.Io.Writer,
+    said: ?reconcile.Status = null,
+    text: [4096]u8 = undefined,
+    memory: [8192]u8 = undefined,
+    address: [17]u8 = undefined,
+
+    /// An unreadable site file is an error: then nothing is known and nothing is touched.
+    pub fn wanted(h: *House) !bool {
+        var arena: std.heap.FixedBufferAllocator = .init(&h.memory);
+        const text = try std.Io.Dir.cwd().readFile(h.io, h.file, &h.text);
+        const speaker = try parse(arena.allocator(), text);
+        h.address = speaker.address[0..17].*;
+        h.bluez.address = &h.address;
+        return speaker.wanted;
+    }
+
+    pub fn observe(h: *House) !reconcile.Observed {
+        return h.bluez.observe();
+    }
+
+    pub fn connect(h: *House) !void {
+        return h.bluez.connect();
+    }
+
+    pub fn report(h: *House, status: reconcile.Status) void {
+        if (h.said == status) return;
+        h.said = status;
+        h.out.print("speaker: {s}\n", .{std.mem.trimEnd(u8, @tagName(status), "_")}) catch {};
+        h.out.flush() catch {};
+    }
+
+    pub fn sleep(h: *House, seconds: u32) !void {
+        return h.bluez.sleep(seconds);
+    }
+};
+
+pub fn main(init: std.process.Init) !u8 {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    var buffer: [256]u8 = undefined;
+    var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
+    if (args.len != 2) {
+        try stdout.interface.writeAll("usage: goluboytooth DEVICES.json\n");
+        try stdout.interface.flush();
+        return 3;
+    }
+    const replies = try init.arena.allocator().alloc(u8, 256 * 1024);
+    var house: House = .{
+        .io = init.io,
+        .file = args[1],
+        .bluez = .{ .io = init.io, .address = "", .buf = replies },
+        .out = &stdout.interface,
+    };
+    reconcile.run(&house);
+    return 0;
+}
+
+test "the desired state is read from the site file" {
+    var memory: [4096]u8 = undefined;
+    var arena: std.heap.FixedBufferAllocator = .init(&memory);
+    const a = arena.allocator();
+    const on = try parse(a,
+        \\{"speaker": {"address": "made-up-17-chars.", "model": "any"}}
+    );
+    try std.testing.expect(on.wanted);
+    const off = try parse(a,
+        \\{"speaker": {"address": "made-up-17-chars.", "wanted": false}}
+    );
+    try std.testing.expect(!off.wanted);
+    try std.testing.expectError(error.BadAddress, parse(a, "{\"speaker\": {\"address\": \"\"}}"));
+    try std.testing.expectError(error.MissingField, parse(a, "{}"));
+}

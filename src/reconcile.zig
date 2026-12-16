@@ -1,8 +1,9 @@
 //! Compare what is wanted with what BlueZ says now, and fix the difference.
 //!
 //! The loop keeps no memory: every pass starts from a fresh observation, so killing it at any point
-//! loses nothing. BlueZ is passed in as a value with `observe() !Observed`, `connect() !void` and
-//! `sleep(seconds) !void`, so tests run against a fake one with its own clock.
+//! loses nothing. The world is passed in as a value with `observe() !Observed`, `connect() !void`,
+//! and for `run` also `wanted() !bool`, `report(Status) void` and `sleep(seconds) !void`, so tests
+//! run against a fake one with its own clock.
 //!
 //! A bonded Bluetooth speaker does not announce that it is in range; the only way to find out is to
 //! try to connect. So "reachable means connected within 30 seconds" is met by trying often enough.
@@ -46,9 +47,10 @@ pub fn pass(bluez: anytype, wanted: bool) Status {
 
 /// Passes until `sleep` fails, which is how a caller stops the loop. Nothing is cleaned up on the
 /// way out.
-pub fn run(bluez: anytype, wanted: bool) void {
+pub fn run(bluez: anytype) void {
     while (true) {
-        _ = pass(bluez, wanted);
+        // The wish is asked for afresh too; if it cannot be read, nothing is touched.
+        bluez.report(if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown);
         bluez.sleep(interval_s) catch return;
     }
 }
@@ -66,6 +68,14 @@ const Fake = struct {
     connected_at: ?u32 = null,
     connects: u32 = 0,
     stop_at: u32 = 200,
+    unreadable: bool = false,
+
+    fn wanted(f: *Fake) !bool {
+        if (f.unreadable) return error.NoFile;
+        return true;
+    }
+
+    fn report(_: *Fake, _: Status) void {}
 
     fn observe(f: *Fake) !Observed {
         if (f.broken) return error.NoBlueZ;
@@ -90,24 +100,24 @@ const Fake = struct {
 test "a reachable speaker is connected within 30 seconds, whenever it appears" {
     for (0..100) |at| {
         var f: Fake = .{ .reachable_at = @intCast(at) };
-        run(&f, true);
+        run(&f);
         try std.testing.expect(f.connected_at.? - f.reachable_at <= 30);
     }
 }
 
 test "a dropped link is brought back within 30 seconds by a loop started from nothing" {
     var f: Fake = .{};
-    run(&f, true);
+    run(&f);
     f.connected_at = null;
     const dropped = f.now;
     f.stop_at = dropped + 60;
-    run(&f, true);
+    run(&f);
     try std.testing.expect(f.connected_at.? - dropped <= 30);
 }
 
 test "a connected speaker is left alone" {
     var f: Fake = .{ .connected_at = 0 };
-    run(&f, true);
+    run(&f);
     try std.testing.expectEqual(0, f.connects);
 }
 
@@ -119,6 +129,12 @@ test "nothing is connected when it is not wanted, not bonded or the radio is off
     try std.testing.expectEqual(.not_bonded, pass(&unbonded, true));
     try std.testing.expectEqual(.adapter_off, pass(&off, true));
     try std.testing.expectEqual(0, unwanted.connects + unbonded.connects + off.connects);
+}
+
+test "with the wish unreadable nothing is touched" {
+    var f: Fake = .{ .unreadable = true };
+    run(&f);
+    try std.testing.expectEqual(0, f.connects);
 }
 
 test "connected is only claimed from an observation" {

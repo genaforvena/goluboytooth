@@ -14,6 +14,11 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     }) }));
+    b.installArtifact(b.addExecutable(.{ .name = "goluboytooth", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
     const run = b.addRunArtifact(btsnoop);
     run.addPassthruArgs();
     b.step("btsnoop", "List the connects and disconnects in captures").dependOn(&run.step);

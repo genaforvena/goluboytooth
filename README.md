@@ -9,7 +9,10 @@ killed, reset or switched off, and the system comes back without a human.
 
 **State:** just started. A Bose SoundLink Revolve is paired with a Linux box and its link is being
 recorded. The first code
-lists the drops in a recording: `zig build btsnoop -- FILE...`.
+lists the drops in a recording: `zig build btsnoop -- FILE...`. The connect
+loop is `zig-out/bin/goluboytooth DEVICES.json` after `zig build`; the file is
+`{"speaker": {"address": "..."}}`, and `"wanted": false` leaves the speaker alone. No service starts it
+yet, and it has not connected a real speaker yet.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row
