@@ -23,11 +23,10 @@ Working today, without the speaker:
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It is tested
   against a fake BlueZ but has not yet connected the real speaker: the 24-hour baseline ends
-  2026-12-17T03:30Z and the hub units must not start before then.
+  2026-12-17T03:30Z and the hub units must not start before then (see [Deploying](docs/deploy.md)).
 
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
-computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio. See
-[Deploying](docs/deploy.md) for hub, iMac/Linux client and post-baseline hardware commands.
+computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row
