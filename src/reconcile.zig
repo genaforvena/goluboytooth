@@ -115,8 +115,11 @@ const Fake = struct {
         if (!f.alive()) return error.Killed;
         if (!f.instant) f.now += observe_s;
         if (f.broken) return error.NoBlueZ;
-        // As BlueZ does: switching the radio off drops the link.
-        return .{ .powered = f.powered, .bonded = f.bonded, .connected = f.powered and f.connected_at != null };
+        // As BlueZ does: switching the radio off drops the link. The observation is taken first,
+        // so a powered-off radio never reports a link, and the link is gone for the next power-on.
+        const connected = f.powered and f.connected_at != null;
+        if (!f.powered) f.connected_at = null;
+        return .{ .powered = f.powered, .bonded = f.bonded, .connected = connected };
     }
 
     fn connect(f: *Fake) !void {
@@ -182,17 +185,23 @@ test "kill at any step, then a fresh loop from the same world converges within 3
 test "radio off then on: connected again within 60 seconds, with nobody touching it" {
     var f: Fake = .{};
     run(&f);
-    // Powering the radio off takes the link down with it.
+    try std.testing.expect(f.connected_at != null);
+    // Powering the radio off takes the link down with it, and nothing is seen as connected meanwhile.
     f.powered = false;
-    f.connected_at = null;
+    const seen = try f.observe();
+    try std.testing.expect(!seen.connected);
+    try std.testing.expect(f.connected_at == null);
     f.stop_at = f.now + 30;
     run(&f);
     try std.testing.expectEqual(Status.adapter_off, f.last.?);
+    // Power on: the loop must make the link again, not find the old one.
     f.powered = true;
     f.reported_at = null;
+    const connects_before = f.connects;
     const on = f.now;
     f.stop_at = on + 60;
     run(&f);
+    try std.testing.expect(f.connects > connects_before);
     try std.testing.expect(f.reported_at.? - on <= 60);
 }
 
