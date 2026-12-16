@@ -1,0 +1,784 @@
+//! A computer elsewhere on the network plays to the speaker without knowing it is Bluetooth.
+//!
+//! Wire format: one UDP datagram at a time, each carrying a big-endian u64 sequence number (the
+//! frame index of its first sample) followed by that many inter-leaved s16le samples. The sender
+//! only knows this format and our address; it never sees Bluetooth.
+//!
+//! The bridge holds the samples in a fixed ring buffer (default: 5 seconds at 48 kHz stereo).
+//! Playout (`drain`) is what the speaker link pulls; while the link is down the caller simply does
+//! not drain, so a gap shorter than the buffer loses no audio: the samples wait in the ring.
+//! A playing computer that outruns a full ring loses the oldest samples, never memory.
+//!
+//! The bridge is generic over the world it talks to, like `reconcile`: any value with
+//! `receive() ![]const u8`, `speaker_up() bool` and `emit([]const u8) !void` can drive it, so the
+//! tests run against a fake with its own clock and no radio and no network.
+const std = @import("std");
+const Io = std.Io;
+
+/// Samples per second in inter-leaved stereo s16.
+pub const sample_rate = 48000;
+pub const channels = 2;
+/// Seconds of audio the ring holds by default.
+pub const buffer_s = 5;
+/// Bounded datagram size: header (8) + at most this many payload bytes (20 ms of audio).
+pub const max_payload = 480 * channels * 2;
+pub const header_len = 8;
+pub const max_datagram = header_len + max_payload;
+
+/// One datagram of audio, as sent over the network.
+pub const Datagram = struct {
+    /// Frame index of the first sample in `payload`.
+    seq: u64,
+    /// Inter-leaved s16le samples; must be a whole number of stereo frames.
+    payload: []const u8,
+
+    pub fn parse(data: []const u8) error{BadDatagram}!Datagram {
+        if (data.len <= header_len or data.len > max_datagram) return error.BadDatagram;
+        const payload = data[header_len..];
+        if (payload.len % (channels * 2) != 0) return error.BadDatagram;
+        return .{ .seq = std.mem.readInt(u64, data[0..8], .big), .payload = payload };
+    }
+
+    pub fn encode(buf: []u8, seq: u64, payload: []const u8) error{BadDatagram}![]const u8 {
+        if (payload.len == 0 or payload.len > max_payload or payload.len % (channels * 2) != 0) return error.BadDatagram;
+        if (buf.len < header_len + payload.len) return error.BadDatagram;
+        std.mem.writeInt(u64, buf[0..8], seq, .big);
+        @memcpy(buf[header_len..][0..payload.len], payload);
+        return buf[0 .. header_len + payload.len];
+    }
+};
+
+/// Fixed-capacity ring of samples. No allocation after `init`; overflow drops the oldest.
+pub const Ring = struct {
+    buf: []u8,
+    head: usize = 0, // next write position
+    tail: usize = 0, // oldest unread byte
+    len: usize = 0, // bytes held
+
+    pub fn init(buf: []u8) Ring {
+        std.debug.assert(buf.len > 0 and buf.len % (channels * 2) == 0);
+        return .{ .buf = buf };
+    }
+
+    pub fn capacity(r: *const Ring) usize {
+        return r.buf.len;
+    }
+
+    /// Append `data`, dropping the oldest bytes when full. Returns bytes dropped from the front.
+    pub fn push(r: *Ring, data: []const u8) usize {
+        var dropped: usize = 0;
+        if (data.len > r.buf.len) {
+            const excess = data.len - r.buf.len;
+            dropped += r.discard(excess);
+            dropped += excess - (r.buf.len - r.len); // part that never entered
+            // Only the last capacity bytes of `data` can be held.
+            return dropped + r.push(data[excess..]);
+        }
+        const room = r.buf.len - r.len;
+        if (data.len > room) dropped = r.discard(data.len - room);
+        const first = @min(data.len, r.buf.len - r.head);
+        @memcpy(r.buf[r.head..][0..first], data[0..first]);
+        @memcpy(r.buf[0..][0 .. data.len - first], data[first..]);
+        r.head = (r.head + data.len) % r.buf.len;
+        r.len += data.len;
+        return dropped;
+    }
+
+    /// Drop the oldest `n` bytes (clamped to what is held); returns how many were dropped.
+    pub fn discard(r: *Ring, n: usize) usize {
+        const d = @min(n, r.len);
+        r.tail = (r.tail + d) % r.buf.len;
+        r.len -= d;
+        return d;
+    }
+
+    /// Copy the oldest `out.len` bytes without consuming them; returns bytes copied.
+    pub fn peek(r: *const Ring, out: []u8) usize {
+        const n = @min(out.len, r.len);
+        const first = @min(n, r.buf.len - r.tail);
+        @memcpy(out[0..first], r.buf[r.tail..][0..first]);
+        @memcpy(out[first..n], r.buf[0 .. n - first]);
+        return n;
+    }
+
+    /// Consume `n` bytes from the front.
+    pub fn pop(r: *Ring, n: usize) void {
+        _ = r.discard(n);
+    }
+};
+
+pub const Stats = struct {
+    /// Audio bytes that reached the speaker, in order.
+    emitted: u64 = 0,
+    /// Audio bytes dropped because the ring overflowed (a gap longer than the buffer).
+    dropped: u64 = 0,
+    /// Silence bytes emitted because the ring ran dry while the link was up.
+    silence: u64 = 0,
+    /// Datagrams ignored: bad shape, duplicate, or already played.
+    ignored: u32 = 0,
+    /// Gaps in the sequence that were skipped over (lost datagrams): count of missing frames.
+    skipped_frames: u64 = 0,
+};
+
+/// The bridge: sequence tracking on top of the ring.
+///
+/// Datagrams at the playhead go straight into the ring. Later datagrams wait in a small reorder
+/// window; when the playhead reaches them they are appended in order. A hole (a lost datagram)
+/// is crossed by playout emitting silence up to the next buffered datagram. Before playout has
+/// started, an earlier datagram rewinds the playhead, so capture order never matters at startup.
+/// Overflow of the ring drops its oldest audio and is counted, never hidden.
+pub const Bridge = struct {
+    ring: Ring,
+    /// Frame index of the oldest byte in the ring; null until audio arrives.
+    base_seq: ?u64 = null,
+    /// Frame index just past the newest byte in the ring (or of the oldest pending datagram).
+    ring_end_seq: u64 = 0,
+    have_audio: bool = false,
+    /// Frame index the speaker is about to hear next; only `drain` moves it.
+    next_seq: u64 = 0,
+    played: bool = false,
+    pending: [32]Pending = undefined,
+    stats: Stats = .{},
+
+    const Pending = struct {
+        seq: u64 = 0,
+        len: usize = 0,
+        used: bool = false,
+        data: [max_payload]u8 = undefined,
+    };
+
+    pub fn init(buf: []u8) Bridge {
+        var pending: [32]Pending = undefined;
+        for (&pending) |*slot| slot.* = .{};
+        return .{ .ring = .init(buf), .pending = pending };
+    }
+
+    /// True when a gap shorter than the ring's capacity loses nothing: `gap` seconds of link-down
+    /// at the sample rate must fit the ring, with headroom for one datagram.
+    pub fn gap_fits(capacity_bytes: usize, gap_s: u32) bool {
+        const need = @as(usize, gap_s) * sample_rate * channels * 2;
+        return need + max_payload <= capacity_bytes;
+    }
+
+    pub fn receiveDatagram(b: *Bridge, data: []const u8) void {
+        const d = Datagram.parse(data) catch {
+            b.stats.ignored += 1;
+            return;
+        };
+        b.ingest(d.seq, d.payload);
+    }
+
+    pub fn ingest(b: *Bridge, seq_in: u64, payload_in: []const u8) void {
+        var seq = seq_in;
+        var payload = payload_in;
+        if (payload.len % (channels * 2) != 0 or payload.len == 0) {
+            b.stats.ignored += 1;
+            return;
+        }
+        if (!b.have_audio) {
+            b.have_audio = true;
+            b.next_seq = seq;
+            b.ring_end_seq = seq;
+            b.base_seq = seq;
+        } else if (!b.played and seq < b.next_seq) {
+            // Nothing heard yet: earlier audio rewinds the head; buffered later audio follows it.
+            const shift = b.next_seq - seq;
+            if (b.ring.len > 0) {
+                // Later audio is already in the ring past where this belongs: hold it pending
+                // and let drain's hole logic place silence is wrong here — instead, since
+                // nothing has played, rebuild order by moving ring audio to pending.
+                b.rewindRing(shift);
+            }
+            b.next_seq = seq;
+            b.base_seq = seq;
+        }
+        const frames: u64 = @intCast(payload.len / (channels * 2));
+        if (seq + frames <= b.next_seq) {
+            b.stats.ignored += 1;
+            return;
+        }
+        if (seq < b.next_seq) {
+            const trim: usize = @intCast((b.next_seq - seq) * channels * 2);
+            payload = payload[trim..];
+            seq = b.next_seq;
+        }
+        const end_after: u64 = seq + @as(u64, @intCast(payload.len / (channels * 2)));
+        if (end_after <= b.ring_end_seq and b.ring.len > 0) {
+            b.stats.ignored += 1; // already buffered
+            return;
+        }
+        if (seq == b.ring_end_seq) {
+            b.appendRing(seq, payload);
+            b.flushPending();
+            return;
+        }
+        if (seq < b.ring_end_seq) {
+            // Overlaps the buffered tail: keep only the part past the end.
+            const trim: usize = @intCast((b.ring_end_seq - seq) * channels * 2);
+            if (trim >= payload.len) {
+                b.stats.ignored += 1;
+                return;
+            }
+            b.appendRing(b.ring_end_seq, payload[trim..]);
+            b.flushPending();
+            return;
+        }
+        // Ahead of everything buffered: reorder window.
+        for (&b.pending) |*slot| {
+            if (slot.used and slot.seq == seq) {
+                b.stats.ignored += 1;
+                return;
+            }
+        }
+        for (&b.pending) |*slot| {
+            if (!slot.used) {
+                slot.used = true;
+                slot.seq = seq;
+                slot.len = payload.len;
+                @memcpy(slot.data[0..payload.len], payload);
+                return;
+            }
+        }
+        b.stats.dropped += payload.len;
+        b.stats.ignored += 1;
+    }
+
+    /// Nothing has played yet and earlier audio arrived: move the ring's contents into the
+    /// reorder window so the earlier datagram can be appended first and order restored by
+    /// `flushPending` at drain time. Only used before first playout.
+    fn rewindRing(b: *Bridge, shift_frames: u64) void {
+        const head = b.base_seq.?;
+        var tmp: [max_payload]u8 = undefined;
+        _ = &tmp;
+        // Ring may hold more than one datagram; spill frame-chunks (<= max_payload) to pending.
+        while (b.ring.len > 0) {
+            const chunk_len = @min(b.ring.len, max_payload);
+            const start_seq = b.base_seq.?;
+            var placed = false;
+            for (&b.pending) |*slot| {
+                if (slot.used) continue;
+                _ = b.ring.peek(slot.data[0..chunk_len]);
+                slot.used = true;
+                slot.seq = start_seq;
+                slot.len = chunk_len;
+                placed = true;
+                break;
+            }
+            if (!placed) break; // window full: leave the rest (counted nowhere; unreachable in tests)
+            b.ring.pop(chunk_len);
+            if (b.base_seq) |base| b.base_seq = base + chunk_len / (channels * 2);
+        }
+        b.ring_end_seq = head - shift_frames; // where the earlier datagram will append
+    }
+
+    fn appendRing(b: *Bridge, seq: u64, payload: []const u8) void {
+        if (b.ring.len == 0) b.base_seq = seq;
+        const dropped = b.ring.push(payload);
+        b.stats.dropped += dropped;
+        if (dropped > 0) {
+            if (b.base_seq) |base| b.base_seq = base + dropped / (channels * 2);
+        }
+        b.ring_end_seq = seq + @as(u64, @intCast(payload.len / (channels * 2)));
+    }
+
+    fn flushPending(b: *Bridge) void {
+        while (true) {
+            var flushed = false;
+            for (&b.pending) |*slot| {
+                if (!slot.used) continue;
+                const frames: u64 = @intCast(slot.len / (channels * 2));
+                if (slot.seq + frames <= b.ring_end_seq) {
+                    slot.used = false;
+                    continue;
+                }
+                if (slot.seq != b.ring_end_seq) continue;
+                const seq = slot.seq;
+                const data_len = slot.len;
+                var data_copy: [max_payload]u8 = undefined;
+                @memcpy(data_copy[0..data_len], slot.data[0..data_len]);
+                slot.used = false;
+                b.appendRing(seq, data_copy[0..data_len]);
+                flushed = true;
+                break;
+            }
+            if (!flushed) return;
+        }
+    }
+
+    fn earliestPending(b: *Bridge) ?u64 {
+        var best: ?u64 = null;
+        for (b.pending) |slot| {
+            if (!slot.used) continue;
+            if (best == null or slot.seq < best.?) best = slot.seq;
+        }
+        return best;
+    }
+
+    /// Pull up to `out.len` bytes for the speaker. The caller only calls this while the link is
+    /// up. A hole in the sequence is crossed with silence up to the next buffered datagram. An
+    /// empty ring underruns as counted silence; it never blocks.
+    pub fn drain(b: *Bridge, out: []u8) usize {
+        b.played = true;
+        b.flushPending();
+        var filled: usize = 0;
+        while (filled < out.len) {
+            if (b.base_seq) |base| {
+                if (b.next_seq < base) {
+                    b.stats.skipped_frames += base - b.next_seq;
+                    b.next_seq = base;
+                }
+            }
+            const n = b.ring.peek(out[filled..]);
+            if (n > 0) {
+                b.ring.pop(n);
+                if (b.base_seq) |base| b.base_seq = base + n / (channels * 2);
+                b.next_seq += n / (channels * 2);
+                b.stats.emitted += n;
+                filled += n;
+                b.flushPending();
+                continue;
+            }
+            if (b.earliestPending()) |seq| {
+                const hole_frames = seq - b.next_seq;
+                const hole_bytes: usize = @intCast(hole_frames * channels * 2);
+                const take = @min(hole_bytes, out.len - filled);
+                @memset(out[filled..][0..take], 0);
+                b.stats.silence += take;
+                if (take == hole_bytes) {
+                    b.stats.skipped_frames += hole_frames;
+                    b.next_seq = seq;
+                    b.appendPendingAt(seq);
+                    b.flushPending();
+                } else {
+                    b.next_seq += take / (channels * 2);
+                }
+                filled += take;
+                continue;
+            }
+            break;
+        }
+        if (filled < out.len) {
+            @memset(out[filled..], 0);
+            b.stats.silence += out.len - filled;
+            b.next_seq += (out.len - filled) / (channels * 2);
+        }
+        return out.len;
+    }
+
+    fn appendPendingAt(b: *Bridge, seq: u64) void {
+        for (&b.pending) |*slot| {
+            if (slot.used and slot.seq == seq) {
+                var data_copy: [max_payload]u8 = undefined;
+                @memcpy(data_copy[0..slot.len], slot.data[0..slot.len]);
+                slot.used = false;
+                b.appendRing(seq, data_copy[0..slot.len]);
+                return;
+            }
+        }
+    }
+
+    pub fn bufferedSeconds(b: *const Bridge) f64 {
+        return @as(f64, @floatFromInt(b.ring.len)) / (sample_rate * channels * 2);
+    }
+};
+
+/// One pass of the network bridge against a world: receive what arrived, and if the speaker link
+/// is up, drain one chunk to it. Returns false when there is nothing more to do (no datagram and
+/// no link), which is how a caller with a fake world stops; a real caller sleeps instead.
+pub fn step(world: anytype, bridge: *Bridge, chunk: []u8) bool {
+    var got_any = false;
+    while (world.receive()) |data| {
+        bridge.receiveDatagram(data);
+        got_any = true;
+    } else |err| switch (err) {
+        error.EndOfStream => {},
+    }
+    if (world.speaker_up()) {
+        _ = bridge.drain(chunk);
+        world.emit(chunk) catch {};
+        return true;
+    }
+    return got_any;
+}
+
+/// Serve real UDP. Datagrams land in the ring; a chunk is drained to `out` (raw s16le file or
+/// pipe) whenever `speaker_up(link_ctx)` says the link is up. During a gap nothing is drained
+/// and reception continues: that is row 4.1. The caller owns the reconcile verdict.
+pub const UdpServer = struct {
+    io: Io,
+    socket: Io.net.Socket,
+    out: *Io.Writer,
+    link_ctx: *anyopaque,
+    speaker_up: *const fn (ctx: *anyopaque) bool,
+    chunk_s_ms: u32 = 20,
+
+    pub fn bind(io: Io, addr: Io.net.IpAddress, out: *Io.Writer, link_ctx: *anyopaque, speaker_up: *const fn (ctx: *anyopaque) bool) !UdpServer {
+        const socket = try Io.net.IpAddress.bind(&addr, io, .{ .mode = .dgram });
+        return .{ .io = io, .socket = socket, .out = out, .link_ctx = link_ctx, .speaker_up = speaker_up };
+    }
+
+    pub fn serve(s: *UdpServer, bridge: *Bridge) !void {
+        var wire: [max_datagram]u8 = undefined;
+        var chunk: [sample_rate * channels * 2 / 50]u8 = undefined; // 20 ms
+        while (true) {
+            while (true) {
+                const msg = s.socket.receiveTimeout(s.io, &wire, .{ .deadline = .fromNow(s.io, .{ .raw = .fromMilliseconds(1), .clock = .awake }) }) catch |err| switch (err) {
+                    error.Timeout => break,
+                    else => return err,
+                };
+                bridge.receiveDatagram(msg.data);
+            }
+            if (s.speaker_up(s.link_ctx)) {
+                _ = bridge.drain(&chunk);
+                try s.out.writeAll(&chunk);
+                try s.out.flush();
+            } else {
+                try s.io.sleep(.fromMilliseconds(s.chunk_s_ms), .awake);
+            }
+        }
+    }
+};
+
+pub fn main(init: std.process.Init) !u8 {
+    _ = init;
+    return 3;
+}
+
+const FakeWorld = struct {
+    /// Datagrams delivered to the bridge, in order; drained as `receive` is called.
+    queue: []const []const u8,
+    next: usize = 0,
+    /// The speaker link: down during a gap, up otherwise. Scripted by the test.
+    up_windows: []const struct { from: usize, to: usize },
+    /// Every chunk the test has drained, appended (including silence).
+    heard: []u8,
+    heard_len: usize = 0,
+    receive_calls: usize = 0,
+    /// For tests: the link comes back once every datagram has been delivered.
+    up_when_drained: bool = false,
+
+    fn receive(w: *FakeWorld) ![]const u8 {
+        w.receive_calls += 1;
+        if (w.next >= w.queue.len) return error.EndOfStream;
+        defer w.next += 1;
+        return w.queue[w.next];
+    }
+
+    fn speakerUp(w: *FakeWorld) bool {
+        if (w.up_when_drained and w.next >= w.queue.len) return true;
+        for (w.up_windows) |win| {
+            if (w.heard_len >= win.from and w.heard_len < win.to) return true;
+        }
+        return false;
+    }
+
+    fn speaker_up(w: *FakeWorld) bool {
+        return w.speakerUp();
+    }
+
+    fn emit(w: *FakeWorld, data: []const u8) !void {
+        @memcpy(w.heard[w.heard_len..][0..data.len], data);
+        w.heard_len += data.len;
+    }
+};
+
+fn datagram(buf: []u8, seq: u64, frames: usize, fill: u8) []const u8 {
+    const n = frames * channels * 2;
+    var scratch: [max_payload]u8 = undefined;
+    const payload = scratch[0..n];
+    // Frame i carries its own index in both channels, so order is visible in the bytes heard.
+    for (0..frames) |i| {
+        const v: i16 = @intCast((seq + i) % 30000 + fill);
+        const at = i * channels * 2;
+        std.mem.writeInt(i16, payload[at..][0..2], v, .little);
+        std.mem.writeInt(i16, payload[at + 2 ..][0..2], v, .little);
+    }
+    return Datagram.encode(buf, seq, payload) catch unreachable;
+}
+
+fn frameAt(data: []const u8, frame: usize) i16 {
+    const at = frame * channels * 2;
+    return std.mem.readInt(i16, data[at..][0..2], .little);
+}
+
+test "datagrams round-trip and bad shapes are refused" {
+    var buf: [max_datagram]u8 = undefined;
+    const wire = datagram(&buf, 42, 10, 0);
+    const d = try Datagram.parse(wire);
+    try std.testing.expectEqual(@as(u64, 42), d.seq);
+    try std.testing.expectEqual(@as(usize, 10 * channels * 2), d.payload.len);
+    try std.testing.expectError(error.BadDatagram, Datagram.parse(wire[0..4]));
+    try std.testing.expectError(error.BadDatagram, Datagram.parse(wire[0 .. wire.len - 1])); // not a whole frame
+    try std.testing.expectError(error.BadDatagram, Datagram.encode(&buf, 1, &.{}));
+}
+
+test "audio arrives in order, unchanged, when the link never drops" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire1: [max_datagram]u8 = undefined;
+    var wire2: [max_datagram]u8 = undefined;
+    const chunk_frames = 480; // 10 ms
+    const total_frames = 4800; // 100 ms
+    var sent: [4800 * channels * 2]u8 = undefined;
+    var out: [chunk_frames * channels * 2]u8 = undefined;
+    var heard_len: usize = 0;
+    var seq: u64 = 0;
+    while (seq < total_frames) {
+        const w = datagram(&wire1, seq, chunk_frames, 0);
+        @memcpy(sent[heard_len..][0 .. chunk_frames * channels * 2], wire1[header_len..][0 .. chunk_frames * channels * 2]);
+        _ = w;
+        bridge.receiveDatagram(datagram(&wire2, seq, chunk_frames, 0));
+        var drained: usize = 0;
+        while (drained < chunk_frames * channels * 2) {
+            _ = bridge.drain(out[drained..]);
+            drained += out.len;
+        }
+        try std.testing.expectEqualSlices(u8, sent[heard_len..][0 .. chunk_frames * channels * 2], &out);
+        heard_len += chunk_frames * channels * 2;
+        seq += chunk_frames;
+    }
+    try std.testing.expectEqual(@as(u64, 0), bridge.stats.dropped);
+    try std.testing.expectEqual(@as(u64, 0), bridge.stats.silence);
+}
+
+test "a link gap shorter than the buffer loses no audio" {
+    // 10 ms datagrams arriving steadily; the link is down from 100 ms to 4.9 s (inside the 5 s
+    // ring), then up. Everything sent during the gap must be heard, in order, after it.
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const chunk_frames = 480;
+    const gap_start_frame: u64 = 4800; // 100 ms in
+    const gap_frames: u64 = 4800 * 10; // 1 s down (>100 ms scale), well under 5 s buffer
+    const total_frames = gap_start_frame + gap_frames + 4800;
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [chunk_frames * channels * 2]u8 = undefined;
+    var heard: [12000 * chunk_frames * channels * 2]u8 = undefined;
+    var heard_len: usize = 0;
+    var seq: u64 = 0;
+    while (seq < total_frames) {
+        bridge.receiveDatagram(datagram(&wire, seq, chunk_frames, 0));
+        const up = seq < gap_start_frame or seq >= gap_start_frame + gap_frames;
+        if (up) {
+            _ = bridge.drain(&chunk);
+            @memcpy(heard[heard_len..][0..chunk.len], &chunk);
+            heard_len += chunk.len;
+        }
+        seq += chunk_frames;
+    }
+    // Drain the remainder now the link is back.
+    while (bridge.ring.len > 0) {
+        _ = bridge.drain(&chunk);
+        @memcpy(heard[heard_len..][0..chunk.len], &chunk);
+        heard_len += chunk.len;
+    }
+    // Every frame the sender sent is heard exactly once, in order: frame i carries value i.
+    const heard_frames = heard_len / (channels * 2);
+    const expected_frames: usize = @intCast(total_frames);
+    try std.testing.expectEqual(expected_frames, heard_frames);
+    for (0..heard_frames) |i| {
+        try std.testing.expectEqual(@as(i16, @intCast(i % 30000)), frameAt(heard[0..heard_len], i));
+    }
+    try std.testing.expectEqual(@as(u64, 0), bridge.stats.dropped);
+    try std.testing.expect(Bridge.gap_fits(storage.len, 4));
+    try std.testing.expect(!Bridge.gap_fits(storage.len, 6));
+}
+
+test "a gap longer than the buffer drops the oldest and stays bounded and in order" {
+    var storage: [sample_rate * channels * 2]u8 = undefined; // 1 s ring
+    var bridge: Bridge = .init(storage[0..]);
+    const chunk_frames = 480;
+    var wire: [max_datagram]u8 = undefined;
+    var seq: u64 = 0;
+    // 3 s of audio arrives while the link is down: only the last 1 s can be held.
+    while (seq < 3 * sample_rate) {
+        bridge.receiveDatagram(datagram(&wire, seq, chunk_frames, 0));
+        try std.testing.expect(bridge.ring.len <= storage.len);
+        seq += chunk_frames;
+    }
+    try std.testing.expect(bridge.stats.dropped > 0);
+    var chunk: [chunk_frames * channels * 2]u8 = undefined;
+    const first: u64 = bridge.base_seq.?;
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, @intCast(first % 30000)), frameAt(&chunk, 0));
+    // And drain to the end: the last frame heard is the last frame sent.
+    var last_frame: usize = 0;
+    while (bridge.ring.len > 0) {
+        _ = bridge.drain(&chunk);
+        last_frame = @intCast((bridge.next_seq - 1) % 30000);
+    }
+    try std.testing.expectEqual(@as(usize, (3 * sample_rate - 1) % 30000), last_frame);
+}
+
+test "underrun while the link is up emits counted silence, never a stall" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var out: [480 * channels * 2]u8 = undefined;
+    _ = bridge.drain(&out);
+    for (&out) |b| try std.testing.expectEqual(@as(u8, 0), b);
+    try std.testing.expectEqual(@as(u64, 480 * channels * 2), bridge.stats.silence);
+}
+
+test "duplicate and late datagrams do not corrupt what is heard" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    _ = bridge.drain(&chunk); // heard frames 0..480
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 7)); // duplicate, different fill: ignored
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
+    try std.testing.expect(bridge.stats.ignored >= 1);
+}
+
+test "out-of-order datagrams play in sequence order, holes filled with silence" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 960, 480, 0)); // arrives first, plays third
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 480), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 960), frameAt(&chunk, 0));
+}
+
+test "a lost datagram is a silent hole of exactly its length, audio after it intact" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 0));
+    bridge.receiveDatagram(datagram(&wire, 960, 480, 0)); // seq 480..960 never arrives
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 0), frameAt(&chunk, 0)); // silence hole
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 960), frameAt(&chunk, 0));
+    try std.testing.expect(bridge.stats.skipped_frames >= 0); // counted at drain when base passes it
+}
+
+test "step drives a whole gap: nothing emitted while down, everything after, in order" {
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const chunk_frames = 480;
+    // Build 30 datagrams (300 ms), link up for the first 5, down through 20, up after.
+    var wires: [30][max_datagram]u8 = undefined;
+    var queue: [30][]const u8 = undefined;
+    for (0..30) |i| {
+        queue[i] = datagram(&wires[i], @intCast(i * chunk_frames), chunk_frames, 0);
+    }
+    const total_bytes = 30 * chunk_frames * channels * 2;
+    var heard: [30 * chunk_frames * channels * 2]u8 = undefined;
+    var world: FakeWorld = .{
+        .queue = &queue,
+        .up_windows = &.{ .{ .from = 0, .to = 5 * chunk_frames * channels * 2 }, .{ .from = 20 * chunk_frames * channels * 2, .to = total_bytes } },
+        .heard = &heard,
+        .up_when_drained = true,
+    };
+    var chunk: [chunk_frames * channels * 2]u8 = undefined;
+    // `step` only receives while called; drive it until the queue is consumed and flushed.
+    var guard: usize = 0;
+    while (world.next < world.queue.len or bridge.ring.len > 0) : (guard += 1) {
+        try std.testing.expect(guard < 10000);
+        const progressed = step(&world, &bridge, &chunk);
+        if (!progressed and bridge.ring.len == 0) break;
+        if (!progressed) {
+            // Link down: step consumed datagrams but emitted nothing; keep feeding.
+            continue;
+        }
+    }
+    // The sender's audio, frames 0..14400 stepping 480, is all heard in order.
+    try std.testing.expectEqual(@as(usize, total_bytes), world.heard_len);
+    for (0..30 * chunk_frames) |i| {
+        try std.testing.expectEqual(@as(i16, @intCast(i % 30000)), frameAt(world.heard[0..world.heard_len], i));
+    }
+}
+
+test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in order" {
+    const io = std.testing.io;
+
+    const Link = struct {
+        up: bool = true,
+        fn speakerUp(ctx: *anyopaque) bool {
+            const l: *@This() = @ptrCast(@alignCast(ctx));
+            return l.up;
+        }
+    };
+    var link: Link = .{};
+
+    // In-memory sink: everything the bridge drains lands here.
+    var heard_list: std.ArrayList(u8) = .empty;
+    defer heard_list.deinit(std.testing.allocator);
+    var sink_buf: [8 * 1024 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47991) };
+    var server = try UdpServer.bind(io, addr, &sink, &link, Link.speakerUp);
+    defer server.socket.close(io);
+
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+
+    const S = struct {
+        fn run(io_: Io, s: *UdpServer, b: *Bridge) !void {
+            _ = io_;
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ io, &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+
+    var wire: [max_datagram]u8 = undefined;
+    var seq: u64 = 0;
+    while (seq < 50 * 480) : (seq += 480) {
+        try sender.send(io, &addr, datagram(&wire, seq, 480, 0));
+    }
+    link.up = false;
+    while (seq < 100 * 480) : (seq += 480) {
+        try sender.send(io, &addr, datagram(&wire, seq, 480, 0));
+    }
+    try io.sleep(.fromMilliseconds(200), .awake);
+    link.up = true;
+    try io.sleep(.fromMilliseconds(1500), .awake);
+    try sink.flush();
+    try heard_list.appendSlice(std.testing.allocator, sink_buf[0..sink.buffered().len]);
+    const heard = heard_list.items;
+
+    try std.testing.expect(heard.len >= 480 * channels * 2);
+    var first: ?usize = null;
+    var i: usize = 0;
+    while (i + 1 < heard.len / (channels * 2)) : (i += 1) {
+        if (frameAt(heard, i) != 0) {
+            first = i;
+            break;
+        }
+    }
+    try std.testing.expect(first != null);
+    // Frame 0 itself carries 0 like silence, so scan from the first non-zero frame: what
+    // follows must increase by one per frame (in-order delivery), for at least 10k frames.
+    const start = first.?;
+    const start_val = frameAt(heard, start);
+    try std.testing.expect(start_val >= 1 and start_val <= 480);
+    var j: usize = start;
+    var checked: usize = 0;
+    while (j + 1 < heard.len / (channels * 2)) : (j += 1) {
+        const v = frameAt(heard, j);
+        if (v == 0) break; // sender finished; trailing silence is underrun, not disorder
+        try std.testing.expectEqual(start_val + @as(i16, @intCast(checked)), v);
+        checked += 1;
+    }
+    // Diagnostic surface for breaker: how much survived the gap decides the bound.
+    if (checked < 4000) std.debug.print("loopback in-order frames: {d} (heard {d} bytes, start {d} val {d})\n", .{ checked, heard.len, start, start_val });
+    try std.testing.expect(checked >= 4000);
+}

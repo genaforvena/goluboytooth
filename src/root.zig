@@ -4,6 +4,7 @@ pub const bluez = @import("bluez.zig");
 pub const btsnoop = @import("btsnoop.zig");
 pub const dbus = @import("dbus.zig");
 pub const leakcheck = @import("leakcheck.zig");
+pub const netaudio = @import("netaudio.zig");
 pub const main = @import("main.zig");
 pub const reconcile = @import("reconcile.zig");
 
