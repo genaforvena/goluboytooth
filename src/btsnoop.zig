@@ -17,8 +17,8 @@ const monitor = 2001;
 const epoch_us: i64 = 0x00DC_DDB3_0F2F_8000; // btsnoop timestamp of 1970-01-01
 const last_us: i64 = 253_402_300_800 * 1_000_000 - 1; // end of year 9999
 /// Recorder timestamp acquisition jitter can put a non-link record (ACL data, a
-/// benign HCI event) microseconds before the previous record. Only sub-ms
-/// reversals of records that cannot change link state are tolerated; any
+/// benign HCI event) microseconds before the previous record. Only reversals
+/// under 1 ms of records that cannot change link state are tolerated; any
 /// reversal of a link event, and any larger reversal, stays UNKNOWN.
 const jitter_us: i64 = 1_000;
 
@@ -70,6 +70,11 @@ pub const Result = struct {
     /// Times of the earliest and latest whole record with a readable timestamp.
     first_us: ?i64 = null,
     final_us: ?i64 = null,
+    /// Earliest link event timestamp (a record that can change link state).
+    /// The cross-file boundary check needs it: a sub-ms reversal is tolerated
+    /// across files only when no link event in the later file predates the
+    /// earlier file's latest record.
+    earliest_link_us: ?i64 = null,
     /// Controller closes (opcode 1/9) seen, in order. decode synthesizes a
     /// controller-closed event only for links it opened itself, so a close that
     /// kills a link opened in an earlier file is carried here for the combined
@@ -204,8 +209,11 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
         }
         if (time_us) |t| {
             if (result.first_us) |f| result.first_us = @min(f, t) else result.first_us = t;
+            if (link_event) {
+                if (result.earliest_link_us) |e| result.earliest_link_us = @min(e, t) else result.earliest_link_us = t;
+            }
             if (result.final_us) |p| {
-                if (t < p and (link_event or p - t > jitter_us)) result.problems.insert(.time_reversed);
+                if (t < p and (link_event or p - t >= jitter_us)) result.problems.insert(.time_reversed);
                 result.final_us = @max(p, t);
             } else result.final_us = t;
         }
@@ -456,12 +464,16 @@ pub fn dropsReportFiles(arena: Allocator, w: *Writer, names: []const []const u8,
     }
     // Files given out of time order cannot be paired honestly: consecutive files
     // must not go backwards. Report it as UNKNOWN, never a clean reversed span.
+    // The same sub-ms non-link recorder jitter decode tolerates inside one file
+    // can fall across a rotation boundary; tolerate that only when no link event
+    // in the later file predates the earlier file's latest record.
     var out_of_order = false;
     var prev_final: ?i64 = null;
     for (results) |r| {
         if (prev_final) |pf| {
             if (r.first_us) |t| if (t < pf) {
-                out_of_order = true;
+                const link_reversed = if (r.earliest_link_us) |lt| lt < pf else false;
+                if (link_reversed or pf - t >= jitter_us) out_of_order = true;
             };
         }
         if (r.final_us != null) prev_final = r.final_us;
@@ -889,6 +901,42 @@ test "drops tolerates sub-millisecond jitter on a non-link record, but not on a 
     const link_data = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, disconnect_event, 10_000_000, 0) ++ recordUs(3, disconnect_event, 9_999_500, 0);
     try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), link_data)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN cap: record timestamps go backwards") != null);
+}
+
+test "drops over many files tolerates boundary jitter only on a non-link record" {
+    // Breaker, 2026-12-16: the same sub-ms recorder jitter can fall across a
+    // rotation boundary. a ends at 10s, b opens with a non-link 500us earlier;
+    // tolerate it. A reversed link event or a 1ms+ reversal stays UNKNOWN.
+    const benign = "\x01\x00";
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    var buffer: [4096]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const a = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, benign, 10_000_000, 0);
+    const b = monitor_header ++ recordUs(3, benign, 9_999_500, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
+    const results = [_]Result{ try decode(alloc, a), try decode(alloc, b) };
+    try testing.expect(try dropsReportFiles(alloc, &w, &.{ "a", "b" }, &results));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=20s") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "not in time order") == null);
+
+    // Reversed link event at the boundary: UNKNOWN even under 1 ms.
+    var w2: Writer = .fixed(&buffer);
+    const link_b = monitor_header ++ recordUs(3, disconnect_event, 9_999_500, 0) ++ recordUs(3, connect_event, 20_000_000, 0);
+    const link_results = [_]Result{ try decode(alloc, a), try decode(alloc, link_b) };
+    try testing.expect(!try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &link_results));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "files are not in time order") != null);
+
+    // Exactly 1 ms is not sub-ms: rejected at the boundary and inside a file.
+    var w3: Writer = .fixed(&buffer);
+    const far_b = monitor_header ++ recordUs(3, benign, 9_999_000, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
+    const far_results = [_]Result{ try decode(alloc, a), try decode(alloc, far_b) };
+    try testing.expect(!try dropsReportFiles(alloc, &w3, &.{ "a", "b" }, &far_results));
+    try testing.expect(std.mem.indexOf(u8, w3.buffered(), "files are not in time order") != null);
+    var w4: Writer = .fixed(&buffer);
+    const within = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, benign, 10_000_000, 0) ++ recordUs(3, benign, 9_999_000, 0);
+    try testing.expect(!try dropsReport(&w4, "cap", try decode(alloc, within)));
+    try testing.expect(std.mem.indexOf(u8, w4.buffered(), "record timestamps go backwards") != null);
 }
 
 test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
