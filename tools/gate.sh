@@ -8,11 +8,6 @@ red=0
 step() { name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FAIL $name"; red=2; fi; }
 step fmt "$zig" fmt --check build.zig src
 step test "$zig" build test
-# Python being ported to Zig (acceptance rows 0.2 and 1.1); delete this block with the last of it.
-if [ -f tools/leakcheck.py ]; then
-	python3 -m pytest --version >/dev/null 2>&1 || { echo "UNKNOWN: python3 -m pytest missing"; exit 3; }
-	step leakcheck python3 tools/leakcheck.py --tracked
-	step python-tests python3 -m pytest -q -p no:cacheprovider tests
-fi
+step leakcheck tools/leakcheck.sh --tracked
 [ "$red" = 0 ] && echo "GATE GREEN" || echo "GATE RED"
 exit $red

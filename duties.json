@@ -195,8 +195,8 @@
   {
    "name": "leakcheck",
    "command": [
-    "{python}",
-    "{home}/../tools/leakcheck.py",
+    "/bin/sh",
+    "{home}/../tools/leakcheck.sh",
     "--tracked",
     "--repo",
     "{home}/.."

@@ -9,6 +9,11 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     }) });
     b.installArtifact(btsnoop);
+    b.installArtifact(b.addExecutable(.{ .name = "leakcheck", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/leakcheck.zig"),
+        .target = target,
+        .optimize = optimize,
+    }) }));
     const run = b.addRunArtifact(btsnoop);
     run.addPassthruArgs();
     b.step("btsnoop", "List the connects and disconnects in captures").dependOn(&run.step);
