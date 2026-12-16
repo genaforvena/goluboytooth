@@ -44,6 +44,9 @@ flush keeps its later datagrams: before a full lead arrives, playout never advan
 over silence, so the next datagram continues after the flushed bytes instead of being dropped. The
 same holds after playout has started: an empty ring underruns with counted silence without moving
 the sequence, so a mid-stream sender pause longer than 60 ms keeps the audio sent after it.
+A separate sender that starts a new clip at sequence 0 after at least 20 ms of quiet also works
+even when the previous clip is still buffered: both play, the old clip first. Normal 1x pacing
+sends one datagram every 10 ms.
 Run it with:
 
 ```sh

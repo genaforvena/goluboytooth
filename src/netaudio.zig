@@ -176,6 +176,13 @@ pub const Bridge = struct {
     /// A drain found the ring empty and emitted underrun silence: the current sender stream has
     /// gone quiet. A datagram at seq 0 then starts a fresh stream (a restarted sender).
     starved: bool = false,
+    /// The receiver saw a silence between datagrams long enough that the previous sender
+    /// process may have exited. A datagram at seq 0 is then a restarted sender even while the
+    /// old stream's buffered audio has not drained yet.
+    gap_seen: bool = false,
+    /// Added to incoming sequence numbers so a restarted stream is placed after any audio
+    /// still buffered from the previous stream.
+    shift: u64 = 0,
     /// Tail of a frame already removed from the ring but not yet handed to a non-frame-aligned
     /// `drain` caller. Keeps the ring and sequence indices frame-aligned.
     carry: [channels * 2]u8 = undefined,
@@ -233,6 +240,12 @@ pub const Bridge = struct {
         return if (b > std.math.maxInt(u64) - a) std.math.maxInt(u64) else a + b;
     }
 
+    /// Tell the bridge that the silence before the next datagram was long enough to be a
+    /// sender restart rather than ordinary pacing or a network jitter.
+    pub fn noteSenderGap(b: *Bridge) void {
+        b.gap_seen = true;
+    }
+
     pub fn ingest(b: *Bridge, seq_in: u64, payload_in: []const u8) void {
         var seq = seq_in;
         var payload = payload_in;
@@ -247,17 +260,29 @@ pub const Bridge = struct {
             b.stats.dropped += payload.len;
             return;
         }
-        if (b.played and b.starved and seq == 0 and
-            (b.next_seq != 0 or b.ring_end_seq != 0 or b.base_seq != null))
+        const gap = b.gap_seen;
+        b.gap_seen = false;
+        if (b.have_audio and seq_in == 0 and
+            (gap or (b.played and b.starved)))
         {
-            // Quiet gap after the ring emptied: a sender restarted its stream at 0. Keep
-            // duplicate/late rejection inside a live stream; only reset once playout starved.
-            b.next_seq = 0;
-            b.ring_end_seq = 0;
-            b.base_seq = null;
-            b.zeros.clearRetainingCapacity();
-            b.zeros_count = 0;
-            for (&b.pending) |*slot| slot.used = false;
+            if (b.ring.len > 0) {
+                // A restarted sender starts at 0 while the previous clip is still buffered and
+                // unplayed. Keep that audio and place the new stream right after it.
+                b.shift = b.ring_end_seq;
+                for (&b.pending) |*slot| slot.used = false;
+                seq = b.ring_end_seq;
+            } else {
+                b.next_seq = 0;
+                b.ring_end_seq = 0;
+                b.base_seq = null;
+                b.shift = 0;
+                b.zeros.clearRetainingCapacity();
+                b.zeros_count = 0;
+                for (&b.pending) |*slot| slot.used = false;
+                seq = 0;
+            }
+        } else {
+            seq = satAdd(seq, b.shift);
         }
         if (!b.have_audio) {
             b.have_audio = true;
@@ -753,6 +778,10 @@ pub const UdpServer = struct {
     /// Flush a shorter buffered tail (for example a single datagram) once the sender has been
     /// quiet this long, so short clips still play.
     idle_flush_ms: u32 = 60,
+    /// A silence between datagrams at least this long (normal 1x pacing is 10 ms) marks the
+    /// sender process as restarted if the next datagram starts again at seq 0, even before
+    /// the previous clip has had time to start playing.
+    restart_gap_ms: u32 = 20,
 
     pub fn bind(io: Io, addr: Io.net.IpAddress, out: *Io.Writer, link_ctx: *anyopaque, speaker_up: *const fn (ctx: *anyopaque) bool) !UdpServer {
         const socket = try Io.net.IpAddress.bind(&addr, io, .{ .mode = .dgram });
@@ -768,6 +797,7 @@ pub const UdpServer = struct {
         const period_ns: i96 = @as(i96, s.chunk_s_ms) * std.time.ns_per_ms;
         const prebuffer_bytes: usize = @as(usize, s.prebuffer_ms) * sample_rate * frame_bytes / 1000;
         const idle_limit_ns: i96 = @as(i96, s.idle_flush_ms) * std.time.ns_per_ms;
+        const restart_gap_ns: i96 = @as(i96, s.restart_gap_ms) * std.time.ns_per_ms;
         var last_rx_ns: i96 = Io.Clock.awake.now(s.io).nanoseconds;
         // True once the ring has held the full playout lead. Before that, silence chunks are
         // written to the output without advancing the bridge's sequence, and a quiet sender
@@ -776,21 +806,21 @@ pub const UdpServer = struct {
         var started = false;
         while (true) {
             const started_ns = Io.Clock.awake.now(s.io).nanoseconds;
-            var got_datagram = false;
             while (true) {
                 const msg = s.socket.receiveTimeout(s.io, &wire, .{ .deadline = .fromNow(s.io, .{ .raw = .fromMilliseconds(1), .clock = .awake }) }) catch |err| switch (err) {
                     error.Timeout => break,
                     else => return err,
                 };
-                got_datagram = true;
                 if (msg.flags.trunc or msg.data.len > max_datagram) {
                     bridge.stats.ignored += 1;
                     continue;
                 }
+                const rx_ns = Io.Clock.awake.now(s.io).nanoseconds;
+                if (rx_ns - last_rx_ns >= restart_gap_ns) bridge.noteSenderGap();
                 bridge.receiveDatagram(msg.data);
+                last_rx_ns = rx_ns;
             }
             const now_ns = Io.Clock.awake.now(s.io).nanoseconds;
-            if (got_datagram) last_rx_ns = now_ns;
             if (s.speaker_up(s.link_ctx)) {
                 if (!started and bridge.ring.len >= prebuffer_bytes) started = true;
                 if (started) {
@@ -1121,6 +1151,26 @@ test "restarted sender starting at seq 0 plays after a quiet gap" {
     try std.testing.expectEqual(@as(i16, 1), frameAt(&chunk, 0));
     _ = bridge.drain(&chunk);
     try std.testing.expectEqual(@as(i16, 481), frameAt(&chunk, 0));
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "restarted sender at seq 0 after a short gap follows unplayed buffered audio" {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var wire: [max_datagram]u8 = undefined;
+    var chunk: [480 * channels * 2]u8 = undefined;
+    // Old clip: one datagram, still buffered and unplayed when the sender restarts.
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 1));
+    bridge.noteSenderGap();
+    // New sender starts at seq 0 again; both clips must play, the old one first.
+    bridge.receiveDatagram(datagram(&wire, 0, 480, 2));
+    bridge.receiveDatagram(datagram(&wire, 480, 480, 2));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 1), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 2), frameAt(&chunk, 0));
+    _ = bridge.drain(&chunk);
+    try std.testing.expectEqual(@as(i16, 482), frameAt(&chunk, 0));
     try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
@@ -1791,6 +1841,60 @@ test "prebuffer: two sequential restarted sender clips both play" {
     }
     try std.testing.expectEqual(@as(usize, 1920), a_count);
     try std.testing.expectEqual(@as(usize, 1920), b_count);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "prebuffer: restarted sender within idle flush keeps both clips" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48003) };
+    var sink_buf: [512 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    var clip_a: [1920]u8 = undefined;
+    @memset(&clip_a, 'A');
+    var clip_b: [9600]u8 = undefined;
+    @memset(&clip_b, 'B');
+    var reader_a: Io.Reader = .fixed(&clip_a);
+    try sendStream(io, &sender, &addr, &reader_a);
+    // Shorter than idle_flush_ms: the old clip is still buffered when B starts at seq 0.
+    try io.sleep(.fromMilliseconds(40), .awake);
+    var reader_b: Io.Reader = .fixed(&clip_b);
+    try sendStream(io, &sender, &addr, &reader_b);
+    try io.sleep(.fromMilliseconds(300), .awake);
+    served.cancel(io) catch {};
+    try sink.flush();
+    const heard = sink_buf[0..sink.buffered().len];
+    var a_count: usize = 0;
+    var b_count: usize = 0;
+    for (heard) |byte| {
+        if (byte == 'A') {
+            a_count += 1;
+        } else if (byte == 'B') {
+            b_count += 1;
+        } else try std.testing.expectEqual(@as(u8, 0), byte);
+    }
+    try std.testing.expectEqual(@as(usize, 1920), a_count);
+    try std.testing.expectEqual(@as(usize, 9600), b_count);
     try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
 }
 
