@@ -38,6 +38,7 @@ pub const Problem = enum {
     event_cut_short,
     short_event,
     bad_timestamp,
+    time_reversed,
     no_packets,
 
     fn text(p: Problem) []const u8 {
@@ -50,6 +51,7 @@ pub const Problem = enum {
             .event_cut_short => "event cut short by the recorder",
             .short_event => "short HCI event",
             .bad_timestamp => "bad timestamp",
+            .time_reversed => "record timestamps go backwards",
             .no_packets => "no HCI packets",
         };
     }
@@ -154,6 +156,7 @@ pub fn decode(arena: Allocator, data: []const u8) Allocator.Error!Result {
         };
         if (time_us) |t| {
             if (result.first_us == null) result.first_us = t;
+            if (result.final_us) |p| if (t < p) result.problems.insert(.time_reversed);
             result.final_us = t;
         } else result.problems.insert(.bad_timestamp);
         if (drops != 0) result.problems.insert(.recorder_dropped);
@@ -735,6 +738,19 @@ test "drops over many files does not double a same-file controller close" {
         \\combined span: 1970-01-01T00:00:00.000Z to 1970-01-01T00:02:00.000Z; gaps between files are UNKNOWN unless a record covers them
         \\
     , w.buffered());
+}
+
+test "drops flags within-file backwards timestamps as UNKNOWN, never clean" {
+    // Breaker, 2026-12-16: records at 100s then 10s printed a backwards span
+    // ("records from ...01:40 to ...00:10") and up=unknown, yet came back clean
+    // (exit 0) — the same reversed-time hole bd9eab4 closed cross-file, inside one file.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const data = monitor_header ++ record(3, connect_event, 100, 0) ++ record(3, disconnect_event, 10, 0);
+    try testing.expect(!try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "UNKNOWN cap: record timestamps go backwards") != null);
 }
 
 test "dropsReport survives mutated bytes" {
