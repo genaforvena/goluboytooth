@@ -164,10 +164,14 @@ pub const Bridge = struct {
     /// Frame index the speaker is about to hear next; only `drain` moves it.
     next_seq: u64 = 0,
     played: bool = false,
-    zero_lo: u64 = 0,
-    zero_hi: u64 = 0,
+    /// Regions of the ring that hold gap silence and may still be filled by late datagrams.
+    zeros: [max_zero_spans]ZeroSpan = undefined,
+    zeros_count: usize = 0,
     pending: [32]Pending = undefined,
     stats: Stats = .{},
+
+    const ZeroSpan = struct { lo: u64, hi: u64 };
+    const max_zero_spans = 512;
 
     const Pending = struct {
         seq: u64 = 0,
@@ -229,7 +233,7 @@ pub const Bridge = struct {
                     const cap_frames: u64 = @intCast(b.ring.capacity() / (channels * 2));
                     if (gap_frames > cap_frames) {
                         b.stats.dropped += b.ring.discard(b.ring.len);
-                        b.zero_lo = b.zero_hi;
+                        b.zeros_count = 0;
                         b.base_seq = seq;
                         b.next_seq = seq;
                         b.ring_end_seq = seq;
@@ -267,8 +271,7 @@ pub const Bridge = struct {
                         b.stats.ignored += 1;
                         return;
                     }
-                    b.zero_lo = gap_lo;
-                    b.zero_hi = gap_hi;
+                    b.addZero(gap_lo, gap_hi);
                     b.base_seq = keep_seq;
                     b.next_seq = keep_seq;
                     return;
@@ -300,6 +303,7 @@ pub const Bridge = struct {
                 }
             }
             if (b.ring.len == 0) {
+                b.zeros_count = 0;
                 b.next_seq = seq;
                 if (b.ring_end_seq == seq) b.base_seq = seq;
             }
@@ -313,24 +317,8 @@ pub const Bridge = struct {
             payload = payload[trim..];
             seq = b.next_seq;
         }
-        if (b.zero_hi > b.zero_lo and b.base_seq != null and seq < b.zero_hi and satAdd(seq, @intCast(payload.len / (channels * 2))) > b.zero_lo) {
-            const base_z = b.base_seq.?;
-            const p_end = satAdd(seq, @intCast(payload.len / (channels * 2)));
-            const o_lo = @max(seq, b.zero_lo);
-            const o_hi = @min(p_end, b.zero_hi);
-            if (o_hi > o_lo and o_lo >= base_z) {
-                const off: usize = @intCast((o_lo - base_z) * channels * 2);
-                const p_off: usize = @intCast((o_lo - seq) * channels * 2);
-                const p_len: usize = @intCast((o_hi - o_lo) * channels * 2);
-                b.ring.overwrite(off, payload[p_off..][0..p_len]);
-                if (o_lo == b.zero_lo and o_hi == b.zero_hi) {
-                    b.zero_lo = o_hi;
-                } else if (o_lo == b.zero_lo) {
-                    b.zero_lo = o_hi;
-                } else {
-                    b.zero_hi = o_lo;
-                }
-            }
+        const p_end = satAdd(seq, @intCast(payload.len / (channels * 2)));
+        if (b.base_seq != null and b.fillZeros(seq, p_end, payload)) {
             if (p_end <= b.ring_end_seq) return;
             const trim2: usize = @intCast((b.ring_end_seq - seq) * channels * 2);
             if (trim2 >= payload.len) return;
@@ -360,6 +348,78 @@ pub const Bridge = struct {
             return;
         }
         if (!b.storePending(seq, payload)) b.stats.ignored += 1;
+    }
+
+    fn addZero(b: *Bridge, lo_in: u64, hi_in: u64) void {
+        var lo = lo_in;
+        var hi = hi_in;
+        if (hi <= lo) return;
+        var i: usize = 0;
+        while (i < b.zeros_count) : (i += 1) {
+            const s = b.zeros[i];
+            if (s.hi >= lo and s.lo <= hi) {
+                lo = @min(lo, s.lo);
+                hi = @max(hi, s.hi);
+                b.zeros_count -= 1;
+                b.zeros[i] = b.zeros[b.zeros_count];
+                return b.addZero(lo, hi);
+            }
+        }
+        if (b.zeros_count == max_zero_spans) return;
+        b.zeros[b.zeros_count] = .{ .lo = lo, .hi = hi };
+        b.zeros_count += 1;
+    }
+
+    fn clipZeros(b: *Bridge, base: u64) void {
+        var i: usize = 0;
+        while (i < b.zeros_count) {
+            if (b.zeros[i].hi <= base) {
+                b.zeros_count -= 1;
+                b.zeros[i] = b.zeros[b.zeros_count];
+                continue;
+            }
+            if (b.zeros[i].lo < base) b.zeros[i].lo = base;
+            i += 1;
+        }
+    }
+
+    /// Write the parts of `payload` that land on still-zero gap regions; true if any did.
+    fn fillZeros(b: *Bridge, seq: u64, p_end: u64, payload: []const u8) bool {
+        const base = b.base_seq orelse return false;
+        var kept: [max_zero_spans]ZeroSpan = undefined;
+        var kept_n: usize = 0;
+        var wrote = false;
+        var i: usize = 0;
+        while (i < b.zeros_count) : (i += 1) {
+            var s = b.zeros[i];
+            if (s.hi <= base) continue;
+            if (s.lo < base) s.lo = base;
+            if (p_end <= s.lo or seq >= s.hi) {
+                if (kept_n < max_zero_spans) {
+                    kept[kept_n] = s;
+                    kept_n += 1;
+                }
+                continue;
+            }
+            const o_lo = @max(seq, s.lo);
+            const o_hi = @min(p_end, s.hi);
+            const off: usize = @intCast((o_lo - base) * channels * 2);
+            const p_off: usize = @intCast((o_lo - seq) * channels * 2);
+            const p_len: usize = @intCast((o_hi - o_lo) * channels * 2);
+            b.ring.overwrite(off, payload[p_off..][0..p_len]);
+            wrote = true;
+            if (o_lo > s.lo and kept_n < max_zero_spans) {
+                kept[kept_n] = .{ .lo = s.lo, .hi = o_lo };
+                kept_n += 1;
+            }
+            if (o_hi < s.hi and kept_n < max_zero_spans) {
+                kept[kept_n] = .{ .lo = o_hi, .hi = s.hi };
+                kept_n += 1;
+            }
+        }
+        @memcpy(b.zeros[0..kept_n], kept[0..kept_n]);
+        b.zeros_count = kept_n;
+        return wrote;
     }
 
     fn storeSegment(b: *Bridge, seq: u64, payload: []const u8) bool {
@@ -417,7 +477,10 @@ pub const Bridge = struct {
         const dropped = b.ring.push(payload);
         b.stats.dropped += dropped;
         if (dropped > 0) {
-            if (b.base_seq) |base| b.base_seq = satAdd(base, @intCast(dropped / (channels * 2)));
+            if (b.base_seq) |base| {
+                b.base_seq = satAdd(base, @intCast(dropped / (channels * 2)));
+                b.clipZeros(b.base_seq.?);
+            }
         }
         b.ring_end_seq = satAdd(seq, @intCast(payload.len / (channels * 2)));
     }
@@ -487,7 +550,10 @@ pub const Bridge = struct {
             const n = b.ring.peek(out[filled..]);
             if (n > 0) {
                 b.ring.pop(n);
-                if (b.base_seq) |base| b.base_seq = satAdd(base, n / (channels * 2));
+                if (b.base_seq) |base| {
+                    b.base_seq = satAdd(base, n / (channels * 2));
+                    b.clipZeros(b.base_seq.?);
+                }
                 b.next_seq = satAdd(b.next_seq, n / (channels * 2));
                 b.stats.emitted += n;
                 filled += n;
@@ -1117,4 +1183,59 @@ test "breaker: pre-playout rewind overlapping the ring start prepends only the n
     try std.testing.expectEqual(@as(i16, 719), frameAt(&chunk, 479));
     _ = bridge.drain(&chunk);
     try std.testing.expectEqual(@as(i16, 720), frameAt(&chunk, 0));
+}
+
+fn checkPermutation(order: []const usize, present: u8) !void {
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    var pbuf: [480 * channels * 2]u8 = undefined;
+    for (order) |c| {
+        for (0..480) |i| {
+            const v: i16 = @intCast(c * 1000 + i + 1);
+            std.mem.writeInt(i16, pbuf[i * channels * 2 ..][0..2], v, .little);
+            std.mem.writeInt(i16, pbuf[i * channels * 2 + 2 ..][0..2], v, .little);
+        }
+        bridge.ingest(c * 480, &pbuf);
+    }
+    var min_c: usize = 100;
+    var max_c: usize = 0;
+    for (0..8) |c| {
+        if ((present & (@as(u8, 1) << @intCast(c))) != 0) {
+            if (c < min_c) min_c = c;
+            if (c + 1 > max_c) max_c = c + 1;
+        }
+    }
+    var out: [8 * 480 * channels * 2]u8 = undefined;
+    _ = bridge.drain(out[0 .. (max_c - min_c) * 480 * channels * 2]);
+    for (min_c..max_c) |c| {
+        const has = (present & (@as(u8, 1) << @intCast(c))) != 0;
+        for (0..480) |i| {
+            const got = std.mem.readInt(i16, out[(c - min_c) * 480 * channels * 2 + i * channels * 2 ..][0..2], .little);
+            const want: i16 = if (has) @intCast(c * 1000 + i + 1) else 0;
+            try std.testing.expectEqual(want, got);
+        }
+    }
+}
+
+test "breaker: multiple pre-playout zero regions each accept late datagrams" {
+    try checkPermutation(&.{ 6, 2, 0, 3 }, (1 << 0) | (1 << 2) | (1 << 3) | (1 << 6));
+    try checkPermutation(&.{ 6, 0, 2, 4 }, (1 << 0) | (1 << 2) | (1 << 4) | (1 << 6));
+    const present: u8 = (1 << 0) | (1 << 2) | (1 << 4) | (1 << 6);
+    var perm = [_]usize{ 0, 2, 4, 6 };
+    while (true) {
+        try checkPermutation(&perm, present);
+        var k: usize = 3;
+        while (k > 0 and perm[k - 1] >= perm[k]) k -= 1;
+        if (k == 0) break;
+        var l: usize = 3;
+        while (perm[l] <= perm[k - 1]) l -= 1;
+        std.mem.swap(usize, &perm[k - 1], &perm[l]);
+        var a = k;
+        var z: usize = 3;
+        while (a < z) {
+            std.mem.swap(usize, &perm[a], &perm[z]);
+            a += 1;
+            z -= 1;
+        }
+    }
 }
