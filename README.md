@@ -39,6 +39,20 @@ Working today, without the speaker:
   the last capture record is 07:16Z, so the link after that is UNKNOWN (see
   [Deploying](docs/deploy.md)).
 
+## Tests
+
+`zig build test` runs everything (91 tests, no radio or speaker needed). To run one test, name it
+with a filter:
+
+```sh
+zig test src/root.zig --test-filter "refused connect"
+zig test src/root.zig --test-filter btsnoop      # one file's tests: btsnoop, reconcile, netaudio
+```
+
+A filter that matches nothing is not an error: it prints `All 1 tests passed` with only the
+root test. Check that the line above names the test you meant. Each documented failure is
+replayed by a test whose comment cites it (grep `src/` for `Breaker`, `Novice` or the date).
+
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
 computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio.
 
