@@ -16,11 +16,12 @@ const h4 = 1002;
 const monitor = 2001;
 const epoch_us: i64 = 0x00DC_DDB3_0F2F_8000; // btsnoop timestamp of 1970-01-01
 const last_us: i64 = 253_402_300_800 * 1_000_000 - 1; // end of year 9999
-/// Recorder timestamp acquisition jitter can put a non-link record (ACL data, a
-/// benign HCI event) microseconds before the previous record. Only reversals
-/// under 1 ms of records that cannot change link state are tolerated; any
-/// reversal of a link event, and any larger reversal, stays UNKNOWN.
-const jitter_us: i64 = 1_000;
+/// Recorder timestamp acquisition jitter under load can put a non-link record (ACL data, a
+/// benign HCI event such as Number Of Completed Packets) milliseconds before the previous
+/// record. The live 2026-12-17 capture with an active audio stream showed benign reversals up
+/// to 1.319 ms. Only reversals under 50 ms of records that cannot change link state are
+/// tolerated; any reversal of a link event, and any larger reversal, stays UNKNOWN.
+const jitter_us: i64 = 50_000;
 
 const Kind = enum { connect, connect_failed, disconnect, controller_closed };
 
@@ -883,12 +884,14 @@ test "combined later close does not resurrect a same-file link on another adapte
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "total: 2 links, 2 drops") != null);
 }
 
-test "drops tolerates sub-millisecond jitter on a non-link record, but not on a link event" {
+test "drops tolerates sub-50ms jitter on a non-link record, but not on a link event" {
     // Breaker, 2026-12-16: the real 2026-12-16 capture has one 669us reversal (a
     // benign HCI event after an ACL record), which made the whole 24h report
-    // UNKNOWN despite valid disconnect times. Sub-ms jitter on a record that cannot
-    // change link state is not a backwards link timeline; a reversed link event or
-    // a larger reversal stays UNKNOWN (see the 100s/10s test above).
+    // UNKNOWN despite valid disconnect times. On 2026-12-17 an active audio stream
+    // produced benign Number Of Completed Packets reversals up to 1.319 ms, above
+    // the old 1 ms line. Jitter on a record that cannot change link state is not a
+    // backwards link timeline; a reversed link event or a 50 ms+ reversal stays
+    // UNKNOWN (see the 100s/10s test above).
     const benign = "\x01\x00";
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -897,6 +900,10 @@ test "drops tolerates sub-millisecond jitter on a non-link record, but not on a 
     const data = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(0, "\x00\x00", 10_000_000, 0) ++ recordUs(3, benign, 9_999_331, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
     try testing.expect(try dropsReport(&w, "cap", try decode(arena.allocator(), data)));
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "disconnect handle=11 reason=0x08 (connection timeout (link lost)) up=20s") != null);
+    // A real 1.319 ms reversal of a benign event is tolerated too.
+    var w3: Writer = .fixed(&buffer);
+    const live_shape = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, "\x13\x05\x01\x08\x00\x01\x00", 10_000_000, 0) ++ recordUs(3, "\x13\x05\x01\x08\x00\x01\x00", 9_998_681, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
+    try testing.expect(try dropsReport(&w3, "cap", try decode(arena.allocator(), live_shape)));
     var w2: Writer = .fixed(&buffer);
     const link_data = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, disconnect_event, 10_000_000, 0) ++ recordUs(3, disconnect_event, 9_999_500, 0);
     try testing.expect(!try dropsReport(&w2, "cap", try decode(arena.allocator(), link_data)));
@@ -904,9 +911,9 @@ test "drops tolerates sub-millisecond jitter on a non-link record, but not on a 
 }
 
 test "drops over many files tolerates boundary jitter only on a non-link record" {
-    // Breaker, 2026-12-16: the same sub-ms recorder jitter can fall across a
+    // Breaker, 2026-12-16: the same sub-millisecond recorder jitter can fall across a
     // rotation boundary. a ends at 10s, b opens with a non-link 500us earlier;
-    // tolerate it. A reversed link event or a 1ms+ reversal stays UNKNOWN.
+    // tolerate it. A reversed link event or a 50ms+ reversal stays UNKNOWN.
     const benign = "\x01\x00";
     var arena: std.heap.ArenaAllocator = .init(testing.allocator);
     defer arena.deinit();
@@ -920,21 +927,21 @@ test "drops over many files tolerates boundary jitter only on a non-link record"
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "up=20s") != null);
     try testing.expect(std.mem.indexOf(u8, w.buffered(), "not in time order") == null);
 
-    // Reversed link event at the boundary: UNKNOWN even under 1 ms.
+    // Reversed link event at the boundary: UNKNOWN even under 50 ms.
     var w2: Writer = .fixed(&buffer);
     const link_b = monitor_header ++ recordUs(3, disconnect_event, 9_999_500, 0) ++ recordUs(3, connect_event, 20_000_000, 0);
     const link_results = [_]Result{ try decode(alloc, a), try decode(alloc, link_b) };
     try testing.expect(!try dropsReportFiles(alloc, &w2, &.{ "a", "b" }, &link_results));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "files are not in time order") != null);
 
-    // Exactly 1 ms is not sub-ms: rejected at the boundary and inside a file.
+    // Exactly 50 ms is not sub-50ms: rejected at the boundary and inside a file.
     var w3: Writer = .fixed(&buffer);
-    const far_b = monitor_header ++ recordUs(3, benign, 9_999_000, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
+    const far_b = monitor_header ++ recordUs(3, benign, 9_950_000, 0) ++ recordUs(3, disconnect_event, 20_000_000, 0);
     const far_results = [_]Result{ try decode(alloc, a), try decode(alloc, far_b) };
     try testing.expect(!try dropsReportFiles(alloc, &w3, &.{ "a", "b" }, &far_results));
     try testing.expect(std.mem.indexOf(u8, w3.buffered(), "files are not in time order") != null);
     var w4: Writer = .fixed(&buffer);
-    const within = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, benign, 10_000_000, 0) ++ recordUs(3, benign, 9_999_000, 0);
+    const within = monitor_header ++ recordUs(3, connect_event, 0, 0) ++ recordUs(3, benign, 10_000_000, 0) ++ recordUs(3, benign, 9_950_000, 0);
     try testing.expect(!try dropsReport(&w4, "cap", try decode(alloc, within)));
     try testing.expect(std.mem.indexOf(u8, w4.buffered(), "record timestamps go backwards") != null);
 }
