@@ -8,7 +8,8 @@ computers reach the devices over the network. Every connection is disposable: an
 killed, reset or switched off, and the system comes back without a human.
 
 **State:** the first half works, the rest waits for hardware. A Bose SoundLink Revolve is paired
-with a Linux box and its link is being recorded.
+with a Linux box, which keeps it connected; its 24-hour link baseline is recorded (see
+[the report](docs/baseline-report.md)).
 
 Working today, without the speaker:
 
