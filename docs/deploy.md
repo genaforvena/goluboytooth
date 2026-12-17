@@ -15,7 +15,8 @@ This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mo
 `goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
 not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
 
-The 24-hour baseline ended at 2026-12-17T03:30Z. Start the units with:
+The 24-hour baseline ended at 2026-12-17T04:27Z (see [the report](baseline-report.md)). Start the
+units with:
 
 ```sh
 systemctl --user start goluboytooth.service goluboytooth-audio.service
