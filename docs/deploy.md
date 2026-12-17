@@ -59,6 +59,7 @@ tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
 zig-out/bin/netaudio receive 127.0.0.1 47992 "$tmp/status" > "$tmp/out" &
 pid=$!
+sleep 0.2
 head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47992
 sleep 0.3
 kill "$pid" 2>/dev/null || true
