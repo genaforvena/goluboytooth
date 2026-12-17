@@ -56,6 +56,8 @@ Use a free port, not 47990: on the hub the running audio service already listens
 receiver fails with `AddressInUse`. The ports below (47992, 47991) are only examples; if one is still
 busy, pick another. `netaudio receive` exits on SIGTERM, but the port can stay bound for a moment
 after `kill`, so a rerun right away may fail with `AddressInUse`: wait a second or pick another port.
+After a kill that raced an in-flight send, the old receiver kept the port for longer (observed
+2026-12-17): then `pkill -f 'netaudio receive 127.0.0.1 47992'` or use another port.
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
