@@ -24,9 +24,10 @@ Working today, without the speaker:
   hub's audio service buffers 5 seconds, so a link gap shorter than that loses no audio. The
   datagram format is in `src/netaudio.zig`.
 - The connect loop (`goluboytooth`) keeps the speaker named in
-  `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It is tested
-  against a fake BlueZ but has not yet connected the real speaker: the 24-hour baseline ends
-  2026-12-17T03:30Z and the hub units must not start before then (see [Deploying](docs/deploy.md)).
+  `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
+  a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub: it
+  reported `speaker: connected` at start and has held the link since (see
+  [Deploying](docs/deploy.md)).
 
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
 computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio.

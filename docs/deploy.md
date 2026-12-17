@@ -15,7 +15,7 @@ This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mo
 `goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
 not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
 
-**Do not start the units before the 24-hour baseline ends at 2026-12-17T03:30Z.** After then:
+The 24-hour baseline ended at 2026-12-17T03:30Z. Start the units with:
 
 ```sh
 systemctl --user start goluboytooth.service goluboytooth-audio.service
@@ -122,7 +122,7 @@ pw-cat --record --raw --rate 48000 --channels 2 --format s16 \
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.
 
-## Hardware verification (after 2026-12-17T03:30Z or owner release)
+## Hardware verification (on the real speaker)
 
 1. Start both units as above; `journalctl --user -u goluboytooth` must show `speaker: connected`
    within 30 seconds and `cat ~/.config/goluboytooth/link-status` must say `connected`. Confirm

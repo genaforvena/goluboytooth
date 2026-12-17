@@ -32,7 +32,7 @@ install -m 644 "$repo/packaging/goluboytooth-audio.service" "$unitdir/goluboytoo
 systemctl --user daemon-reload
 if [ "$enable" = 1 ]; then
   systemctl --user enable goluboytooth.service goluboytooth-audio.service
-  echo "installed and enabled (not started). Start after the baseline: systemctl --user start goluboytooth.service goluboytooth-audio.service"
+  echo "installed and enabled (not started). Start them: systemctl --user start goluboytooth.service goluboytooth-audio.service"
 else
-  echo "installed (not enabled). Enable and start after the baseline: systemctl --user enable --now goluboytooth.service goluboytooth-audio.service"
+  echo "installed (not enabled). Enable and start: systemctl --user enable --now goluboytooth.service goluboytooth-audio.service"
 fi
