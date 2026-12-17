@@ -10,7 +10,9 @@ report has no device address.
 - Captures: `bose-20261216T0324Z.btsnoop` (2026-12-16T03:24:05.528Z to 2026-12-16T03:26:30.331Z)
   and `bose-20261216T0329Z.btsnoop` (2026-12-16T03:29:37.788Z to 2026-12-17T04:27:47.968Z).
 - Combined span: **25 h 03 m 42 s**, 2026-12-16T03:24:05.528Z to 2026-12-17T04:27:47.968Z.
-- The 3 m 07 s between the two files is UNKNOWN; no link was open across it.
+- The 3 m 07 s between the two files is UNKNOWN. Link 2 was open across it (connected 03:24:35 in
+  the first file, ended 03:44:40 in the second), so its times rely on records on both sides. The
+  second file alone spans 24 h 58 m 10 s, so the 24-hour requirement does not depend on the gap.
 - `zig build drops -- .mishe-tauftauf/private/captures/*.btsnoop` produced the links below.
   A btsnoop capture has no end marker, so anything after the last record is UNKNOWN.
 
