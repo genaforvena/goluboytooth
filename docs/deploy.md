@@ -149,8 +149,11 @@ the client pipeline pointing at `127.0.0.1 47990`.
 6. Short link gap (row 4.1): while sending, switch the speaker off for a few seconds (less than
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
 7. Silent-stream experiment (row 3.1): does continuous silence stop the speaker's idle power-off?
-  The baseline capture shows `remote user terminated` drops with no audio after link-up times
-  from 5 s to 5 h 02 m. With the units started and the status `connected`, feed pure silence from
+  First make sure the capture writer is running: it is a root `btmon` unit that aborted on
+  2026-12-17T07:16Z and was not restarted, and without it the experiment records nothing
+  ([the report](baseline-report.md) has the details). Check it the same way the report does: the
+  newest record in `.mishe-tauftauf/private/captures/*.btsnoop` must be minutes old, not hours.
+  Then, with the units started and the status `connected`, feed pure silence from
   the hub to the audio service for longer than the longest baseline uptime (e.g. 8 hours; the
   sender paces by bytes sent, so `cat /dev/zero` is paced at the audio rate):
   `timeout 8h sh -c 'cat /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990'`. Then run
