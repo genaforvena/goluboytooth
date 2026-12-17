@@ -1,0 +1,39 @@
+# Speaker link baseline report
+
+Report for row 1.2. It covers the uninterrupted 24-hour baseline of the real speaker, recorded
+with stock Linux and BlueZ, with no audio streamed and nobody reconnecting it by hand or code.
+The recording itself stays in the site home because it contains the bonding key; this public
+report has no device address.
+
+## Coverage
+
+- Captures: `bose-20261216T0324Z.btsnoop` (2026-12-16T03:24:05.528Z to 2026-12-16T03:26:30.331Z)
+  and `bose-20261216T0329Z.btsnoop` (2026-12-16T03:29:37.788Z to 2026-12-17T04:27:47.968Z).
+- Combined span: **25 h 03 m 42 s**, 2026-12-16T03:24:05.528Z to 2026-12-17T04:27:47.968Z.
+- The 3 m 07 s between the two files is UNKNOWN; no link was open across it.
+- `zig build drops -- .mishe-tauftauf/private/captures/*.btsnoop` produced the links below.
+  A btsnoop capture has no end marker, so anything after the last record is UNKNOWN.
+
+## Links and drops
+
+| Link | Connected (UTC) | Ended (UTC) | Up for | Ended by | Gap to next connect |
+|---|---|---|---|---|---|
+| 1 | 2026-12-16 03:24:14.923 | 2026-12-16 03:24:20.253 | 5 s | `0x13` (remote user terminated) | 15 s |
+| 2 | 2026-12-16 03:24:35.422 | 2026-12-16 03:44:40.858 | 20 m 05 s | `0x13` (remote user terminated) | 4 m 38 s |
+| 3 | 2026-12-16 03:49:18.869 | 2026-12-16 04:37:41.883 | 48 m 23 s | `0x13` (remote user terminated) | 1 h 04 m |
+| 4 | 2026-12-16 05:42:00.092 | 2026-12-16 06:56:24.493 | 1 h 14 m | `0x13` (remote user terminated) | 24 m 54 s |
+| 5 | 2026-12-16 07:21:18.519 | 2026-12-16 08:44:39.042 | 1 h 23 m | `0x13` (remote user terminated) | 2 h 07 m |
+| 6 | 2026-12-16 10:52:20.169 | 2026-12-16 12:28:06.185 | 1 h 35 m | `0x13` (remote user terminated) | 5 m 35 s |
+| 7 | 2026-12-16 12:33:41.804 | 2026-12-16 17:36:15.884 | 5 h 02 m | `0x13` (remote user terminated) | 2 h 15 m |
+| 8 | 2026-12-16 19:51:37.844 | still up at record end 2026-12-17 04:27:47.968 | 8 h 36 m | no drop recorded | — |
+
+Totals: 8 links, 7 drops, every drop `0x13` (remote user terminated). Link lifetimes before the
+speaker dropped went from 5 s to 5 h 02 m. The last link had stayed up for 8 h 36 m when the
+24-hour span closed, longer than any link the speaker had ended.
+
+## What this means for row 3.1
+
+With no audio sent, the speaker ended every completed link itself, at times spread from seconds
+to five hours. That is the baseline the silent-stream experiment compares against: a link that
+stays up past 5 h 02 m under silence supports "silence stops idle power-off"; a `0x13` drop
+during the stream answers "no", with its uptime as the result.

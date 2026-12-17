@@ -16,7 +16,7 @@ Working today, without the speaker:
   and reason code.
 - `zig build drops -- FILE...` reports each link: how long it lived, why it ended, the gap before
   the next, and a tally of distinct reasons. Over several files it pairs links across file
-  boundaries; run it on the long capture once 24 hours exist for row 1.2.
+  boundaries. The 24-hour baseline report is in [docs/baseline-report.md](docs/baseline-report.md).
 - A second computer can play to the speaker over the network without knowing it is Bluetooth. The
   hub's audio service buffers 5 seconds, so a link gap shorter than that loses no audio. The
   datagram format is in `src/netaudio.zig`.
