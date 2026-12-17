@@ -6,9 +6,12 @@ The recording itself stays in the site home because it contains the bonding key;
 report has no device address.
 
 The captures end at 2026-12-17T07:16:17Z and nothing has recorded since, so the speaker's state
-after that is UNKNOWN here. The hub's connect loop holds the speaker as of 2026-12-17 04:33Z, but
-`~/.config/goluboytooth/link-status` is only its last pass and stays `connected` even when the
-loop is stuck; it is not evidence for rows 2.6–2.8 or 3.1.
+after that is UNKNOWN here. The capture writer did not stop because the speaker left: `btmon`
+aborted at 07:16:17Z with `*** buffer overflow detected ***: terminated`, and
+`gbt-btmon.service` then failed with `core-dump` and was not restarted (a transient unit; only a
+person with root can start it again). The hub's connect loop holds the speaker as of
+2026-12-17 04:33Z, but `~/.config/goluboytooth/link-status` is only its last pass and stays
+`connected` even when the loop is stuck; it is not evidence for rows 2.6–2.8 or 3.1.
 
 ## Coverage
 
@@ -63,6 +66,11 @@ The root capture writer, however, stopped at 07:16:17Z. The recording covers onl
 (connected 2026-12-16 19:51:37.844Z) had no `0x13` drop and had been up 11 h 24 m, already past
 the longest baseline link (5 h 02 m). The remaining 5 h 23 m before the sender exited, and
 everything after it, have no capture records.
+
+Why it stopped: a single long-running `btmon` file is what broke. Glibc's buffer check aborted
+the writer at 07:16:17Z (`*** buffer overflow detected ***: terminated`) after roughly 28 hours
+of capture, and the unit was not restarted. Restarting it restores evidence for a while; a
+periodic restart of the writer (or a new capture file per day) would avoid the same abort again.
 
 The row has no recorded answer: link-status and the service journal are not capture evidence,
 and the speaker could in principle have dropped and reconnected during the uncaptured gap.
