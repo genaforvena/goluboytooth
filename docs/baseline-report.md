@@ -8,8 +8,10 @@ report has no device address.
 ## Coverage
 
 - Captures: `bose-20261216T0324Z.btsnoop` (2026-12-16T03:24:05.528Z to 2026-12-16T03:26:30.331Z)
-  and `bose-20261216T0329Z.btsnoop` (2026-12-16T03:29:37.788Z to 2026-12-17T04:27:47.968Z).
-- Combined span: **25 h 03 m 42 s**, 2026-12-16T03:24:05.528Z to 2026-12-17T04:27:47.968Z.
+  and `bose-20261216T0329Z.btsnoop` (from 2026-12-16T03:29:37.788Z). The second file kept recording
+  after the baseline and now holds records to 2026-12-17T07:16:17.005Z; the baseline itself ends
+  when the 24-hour window closes at 2026-12-17T04:27:47.968Z.
+- Combined baseline span: **25 h 03 m 42 s**, 2026-12-16T03:24:05.528Z to 2026-12-17T04:27:47.968Z.
 - The 3 m 07 s between the two files is UNKNOWN. Link 2 was open across it (connected 03:24:35 in
   the first file, ended 03:44:40 in the second), so its times rely on records on both sides. The
   second file alone spans 24 h 58 m 10 s, so the 24-hour requirement does not depend on the gap.
@@ -27,11 +29,11 @@ report has no device address.
 | 5 | 2026-12-16 07:21:18.519 | 2026-12-16 08:44:39.042 | 1 h 23 m | `0x13` (remote user terminated) | 2 h 07 m |
 | 6 | 2026-12-16 10:52:20.169 | 2026-12-16 12:28:06.185 | 1 h 35 m | `0x13` (remote user terminated) | 5 m 35 s |
 | 7 | 2026-12-16 12:33:41.804 | 2026-12-16 17:36:15.884 | 5 h 02 m | `0x13` (remote user terminated) | 2 h 15 m |
-| 8 | 2026-12-16 19:51:37.844 | still up at record end 2026-12-17 04:27:47.968 | 8 h 36 m | no drop recorded | — |
+| 8 | 2026-12-16 19:51:37.844 | still up at record end 2026-12-17 07:16:17.005 | 11 h 24 m | no drop recorded | — |
 
 Totals: 8 links, 7 drops, every drop `0x13` (remote user terminated). Link lifetimes before the
-speaker dropped went from 5 s to 5 h 02 m. The last link had stayed up for 8 h 36 m when the
-24-hour span closed, longer than any link the speaker had ended.
+speaker dropped went from 5 s to 5 h 02 m. The last link was up 8 h 36 m when the 24-hour span
+closed and 11 h 24 m at the capture's record end, longer than any link the speaker had ended.
 
 ## What this means for row 3.1
 
