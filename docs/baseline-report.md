@@ -5,6 +5,11 @@ with stock Linux and BlueZ, with no audio streamed and nobody reconnecting it by
 The recording itself stays in the site home because it contains the bonding key; this public
 report has no device address.
 
+The captures end at 2026-12-17T07:16:17Z and nothing has recorded since, so the speaker's state
+after that is UNKNOWN here. The hub's connect loop holds the speaker as of 2026-12-17 04:33Z, but
+`~/.config/goluboytooth/link-status` is only its last pass and stays `connected` even when the
+loop is stuck; it is not evidence for rows 2.6–2.8 or 3.1.
+
 ## Coverage
 
 - Captures: `bose-20261216T0324Z.btsnoop` (2026-12-16T03:24:05.528Z to 2026-12-16T03:26:30.331Z)

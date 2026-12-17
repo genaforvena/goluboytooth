@@ -32,7 +32,8 @@ Working today, without the speaker:
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub: it
-  reported `speaker: connected` at start and has held the link since (see
+  reported `speaker: connected` at start. That status is the loop's last pass, not a live check;
+  the last capture record is 07:16Z, so the link after that is UNKNOWN (see
   [Deploying](docs/deploy.md)).
 
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other

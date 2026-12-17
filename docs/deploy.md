@@ -53,7 +53,9 @@ bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
 Use a free port, not 47990: on the hub the running audio service already listens there, and the
-receiver fails with `AddressInUse`. 47992 here and 47991 below are only examples.
+receiver fails with `AddressInUse`. 47992 here and 47991 below are only examples. `netaudio
+receive` exits on SIGTERM, but the port can stay bound for a moment after `kill`, so a rerun right
+away may fail with `AddressInUse`: wait a second or pick another port.
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
@@ -131,7 +133,10 @@ the client pipeline pointing at `127.0.0.1 47990`.
 
 1. Start both units as above; `journalctl --user -u goluboytooth` must show `speaker: connected`
    within 30 seconds and `cat ~/.config/goluboytooth/link-status` must say `connected`. Confirm
-   `pactl get-default-sink` is unchanged.
+   `pactl get-default-sink` is unchanged. The status file is only the connect loop's last pass: it
+   stays `connected` while the loop is stuck, so also check that the loop process is alive and that
+   `bluetoothctl info` still shows the speaker connected (it read `connected` for 11 h with no
+   journal entry and no capture records after 07:16Z, which proves nothing on its own).
 2. Play a short sound from another computer with the sender; sound must come from the speaker and
    not from the hub's default output.
 3. Speaker power-cycle (row 2.6): switch the speaker off, wait for `UNKNOWN (unreachable)`, switch
