@@ -32,7 +32,9 @@ process is harmless.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
-leaves the speaker alone, removing it restores `true` without restarting the service.
+leaves the speaker alone, and leaving the field out (or removing it) means `true`, without
+restarting the service. A file the loop cannot read is not "no speaker": the loop prints
+`UNKNOWN` and touches no link until the file parses again.
 
 ### Verify without radio (safe now)
 

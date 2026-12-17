@@ -4,8 +4,10 @@
 //!
 //!     {"speaker": {"address": "..", "wanted": true}}
 //!
-//! `wanted` may be left out. The file is read again on every pass, so editing it takes effect without
-//! a restart. A line is printed when the status changes; it never carries the address.
+//! `wanted` may be left out (it defaults to true). The file is read again on every pass, so editing
+//! it takes effect without a restart. A file that cannot be read changes nothing: the loop reports
+//! UNKNOWN and touches no link. A line is printed when the status changes; it never carries the
+//! address.
 const std = @import("std");
 const bluez = @import("bluez.zig");
 const reconcile = @import("reconcile.zig");
