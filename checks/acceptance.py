@@ -22,9 +22,17 @@ def main() -> int:
         print(f"UNKNOWN: {exc}")
         return 3
     rows = []
+    in_table = False
     for line in lines:
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.startswith("|") or cells[0] in ("ID", "") or set(cells[0]) <= {"-"}:
+        if not line.startswith("|"):
+            if in_table:
+                break
+            continue
+        if cells[0] == "ID":
+            in_table = True
+            continue
+        if not in_table or cells[0] == "" or set(cells[0]) <= {"-"}:
             continue
         if len(cells) < 3 or cells[-1] not in STATUSES:
             print(f"UNKNOWN: malformed row: {line[:100]}")
