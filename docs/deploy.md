@@ -52,13 +52,14 @@ even when the previous clip is still buffered: both play, the old clip first. Th
 bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
+Use a free port, not 47990: on the hub the running audio service already listens there, and the
+receiver fails with `AddressInUse`. 47992 here and 47991 below are only examples.
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
-zig-out/bin/netaudio receive 127.0.0.1 47990 "$tmp/status" > "$tmp/out" &
+zig-out/bin/netaudio receive 127.0.0.1 47992 "$tmp/status" > "$tmp/out" &
 pid=$!
-sleep 0.2
-head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47990
+head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47992
 sleep 0.3
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
@@ -66,7 +67,7 @@ wait "$pid" 2>/dev/null || true
   [ "$(tr -d '\0A' < "$tmp/out" | wc -c)" -eq 0 ] &&
   echo "connected: received the exact 3840 bytes once"
 
-# With any other status the receiver must emit nothing at all (separate port: 47990 may still be
+# With any other status the receiver must emit nothing at all (separate port: 47992 may still be
 # releasing from the killed process).
 printf 'not-connected\n' > "$tmp/status"
 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" &
