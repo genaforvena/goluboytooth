@@ -360,6 +360,9 @@ fn writeDropEvents(w: *Writer, result: Result, times_reliable: bool) Writer.Erro
             try w.writeAll(" (as far as the records go)\n");
         }
     }
+    // A tally over damaged or out-of-order records is not a total the file can vouch
+    // for: a lone truncated/unknown file must never read as "0 links, 0 drops".
+    if (!times_reliable) return;
     try w.print("total: {d} links, {d} drops; distinct reasons:", .{ links, drops });
     var any = false;
     for (0..256) |r| {
@@ -734,6 +737,28 @@ test "drops accounts for a link ended by controller close, and does not resurrec
     const data2 = monitor_header ++ record(3, connect_event, 0, 0) ++ record(9, "", 10, 0) ++ record(3, disconnect_event, 20, 0);
     try testing.expect(try dropsReport(&w2, "cap", try decode(arena.allocator(), data2)));
     try testing.expect(std.mem.indexOf(u8, w2.buffered(), "up=unknown (its connect is not in these records)") != null);
+}
+
+test "drops never prints a clean tally for a truncated or unknown file" {
+    // Novice, 2026-12-17: `drops -- unreadable.snoop` printed
+    // "total: 0 links, 0 drops; distinct reasons: none" before the UNKNOWN line,
+    // reading like a clean zero for a file the decoder could not read.
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var buffer: [2048]u8 = undefined;
+    var w: Writer = .fixed(&buffer);
+    const alloc = arena.allocator();
+    const truncated = monitor_header ++ record(3, connect_event, 10, 0);
+    const truncated_result = [_]Result{try decode(alloc, truncated[0 .. truncated.len - 3])};
+    try testing.expect(!try dropsReportFiles(alloc, &w, &.{"unreadable.snoop"}, &truncated_result));
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "UNKNOWN unreadable.snoop:") != null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "total:") == null);
+    try testing.expect(std.mem.indexOf(u8, w.buffered(), "distinct reasons") == null);
+    var w2: Writer = .fixed(&buffer);
+    const unknown = [_]Result{try decode(alloc, "not a btsnoop file at all")};
+    try testing.expect(!try dropsReportFiles(alloc, &w2, &.{"unreadable.snoop"}, &unknown));
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "UNKNOWN unreadable.snoop:") != null);
+    try testing.expect(std.mem.indexOf(u8, w2.buffered(), "total:") == null);
 }
 
 test "drops over many files pairs across files and tallies once" {
