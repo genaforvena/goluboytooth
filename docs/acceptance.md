@@ -22,3 +22,22 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |
+
+## Which test replays which row
+
+Run one with `zig test src/root.zig --test-filter "<name>"` (substring match; a filter that
+matches nothing still prints `All 1 tests passed`, so check the named test appears in the output).
+This table is for a reader who has only README and docs/, so it names tests, not source lines.
+
+| Row | Test name (as printed by the filter) |
+|---|---|
+| 1.1 | `lists connects, disconnects and failures`; `truncated, unknown, empty and lossy files are never clean` |
+| 1.2 | `drops pairs each connect with its end, uptime, gap and reason tally`; `drops over many files pairs across files and tallies once` |
+| 2.1 | `a reachable speaker is connected within 30 seconds` |
+| 2.2 | `kill at any step, then a fresh loop from the same world converges within 30 seconds` |
+| 2.3 | `radio off then on: connected again within 60 seconds` |
+| 2.4 | `a speaker that never answers is tried at most once per pause`; `a refused connect is unreachable`; `a connect that is never answered is given up` |
+| 2.5 | `connecting sends only BlueZ calls` |
+| 4.1 | `a link gap shorter than the buffer loses no audio`; `real UDP loopback: datagrams arrive, gap holds audio, output resumes in order` |
+| 5.1 | every test whose comment starts `Breaker`, `Builder`, `Novice` or names a date, plus the `breaker:` tests (13 with the filter `breaker`); with no radio, so `zig build test` |
+

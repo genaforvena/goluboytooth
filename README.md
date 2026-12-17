@@ -51,7 +51,8 @@ zig test src/root.zig --test-filter btsnoop      # one file's tests: btsnoop, re
 
 A filter that matches nothing is not an error: it prints `All 1 tests passed` with only the
 root test. Check that the line above names the test you meant. Each documented failure is
-replayed by a test whose comment cites it (grep `src/` for `Breaker`, `Novice` or the date).
+replayed by a test whose comment cites it; [Acceptance](docs/acceptance.md#which-test-replays-which-row)
+names a test for each row.
 
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
 computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio.
