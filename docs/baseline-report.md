@@ -63,5 +63,6 @@ Row 3.1 is therefore `owner`: a person with root must restore the capture writer
 from the capture records (a `0x13` inside the silence window means "no" with its uptime; link up
 with capture coverage through an end of silence means "yes"). Because the hub keeps emitting
 underrun silence after the sender exits, restoring the capture now observes an ongoing silent
-stream without starting a new run; to end the silence itself, stop the hub audio path
-(`gbt-audio`, which runs `netaudio receive | pw-play`).
+stream without starting a new run; to end the silence itself, stop the hub audio unit
+(`systemctl --user stop goluboytooth-audio.service`, which runs `gbt-audio` →
+`netaudio receive | pw-play`).
