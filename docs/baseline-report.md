@@ -42,18 +42,26 @@ during the stream answers "no", with its uptime as the result.
 
 ## Silent-stream experiment (row 3.1)
 
-A silent stereo stream ran from 2026-12-17T04:39:32Z to 12:39:32Z (8 h; the sender's `timeout`
-ended it with rc=124). The user-space link-status read `connected` at the end.
+A silent stereo stream began at 2026-12-17T04:39:32Z by sending zeros to the hub's audio receiver;
+the sender's `timeout` exited at 12:39:32Z (rc=124). That did not end the silence at the speaker:
+the receiver underruns with silence when the ring is empty, so `netaudio receive` kept writing
+silence to `pw-play` (both processes' byte counters still growing at ~192 KB/s at 12:58Z). The
+speaker has therefore been fed silence continuously since the audio path started at 04:33:14Z, and
+still was when this was checked at 12:58Z. The user-space link-status read `connected` at 12:39:32Z
+and at 12:58Z.
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
 04:39:32Z–07:16:17Z of the stream (2 h 37 m), and `zig build drops` reports
 `UNKNOWN after 2026-12-17T07:16:17.005Z` for the second file. In that covered part link 8
 (connected 2026-12-16 19:51:37.844Z) had no `0x13` drop and had been up 11 h 24 m, already past
-the longest baseline link (5 h 02 m). The remaining 5 h 23 m of the stream, up to its end, have
-no capture records.
+the longest baseline link (5 h 02 m). The remaining 5 h 23 m before the sender exited, and
+everything after it, have no capture records.
 
 The row has no recorded answer: link-status and the service journal are not capture evidence,
 and the speaker could in principle have dropped and reconnected during the uncaptured gap.
-Row 3.1 is therefore `owner`: a person with root must restore the capture writer and rerun the
-silent-stream experiment, then answer it from the capture records (a `0x13` inside the stream
-window means "no" with its uptime; link up to stream end with capture coverage means "yes").
+Row 3.1 is therefore `owner`: a person with root must restore the capture writer, then answer it
+from the capture records (a `0x13` inside the silence window means "no" with its uptime; link up
+with capture coverage through an end of silence means "yes"). Because the hub keeps emitting
+underrun silence after the sender exits, restoring the capture now observes an ongoing silent
+stream without starting a new run; to end the silence itself, stop the hub audio path
+(`gbt-audio`, which runs `netaudio receive | pw-play`).

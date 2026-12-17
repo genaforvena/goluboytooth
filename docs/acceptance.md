@@ -17,7 +17,7 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer | owner |
 | 2.7 | The hub rebooted: the same | owner |
 | 2.8 | Restart of `bluetoothd`: the same | owner |
-| 3.1 | Experiment: does a silent stream stop the speaker's idle power-off? Recorded answer with the capture's evidence (2026-12-17 run: capture stopped at 07:16Z, needs root capture restored and rerun; see [baseline-report](baseline-report.md#silent-stream-experiment-row-31)) | owner |
+| 3.1 | Experiment: does a silent stream stop the speaker's idle power-off? Recorded answer with the capture's evidence (2026-12-17 run: capture stopped at 07:16Z, silence stream still running; needs root capture restored; see [baseline-report](baseline-report.md#silent-stream-experiment-row-31)) | owner |
 | 4.1 | Another computer plays to the speaker over the network without knowing it is Bluetooth; a link gap shorter than the buffer loses no audio | verified |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
