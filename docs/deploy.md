@@ -134,9 +134,9 @@ the client pipeline pointing at `127.0.0.1 47990`.
 1. Start both units as above; `journalctl --user -u goluboytooth` must show `speaker: connected`
    within 30 seconds and `cat ~/.config/goluboytooth/link-status` must say `connected`. Confirm
    `pactl get-default-sink` is unchanged. The status file is only the connect loop's last pass: it
-   stays `connected` while the loop is stuck, so also check that the loop process is alive and that
-   `bluetoothctl info` still shows the speaker connected (it read `connected` for 11 h with no
-   journal entry and no capture records after 07:16Z, which proves nothing on its own).
+   stays `connected` while the loop is stuck, so also check that its modification time is recent
+   (the loop rewrites it every pass), that the loop process is alive, and that `bluetoothctl info`
+   still shows the speaker connected.
 2. Play a short sound from another computer with the sender; sound must come from the speaker and
    not from the hub's default output.
 3. Speaker power-cycle (row 2.6): switch the speaker off, wait for `UNKNOWN (unreachable)`, switch
@@ -154,9 +154,10 @@ the client pipeline pointing at `127.0.0.1 47990`.
   ([the report](baseline-report.md) has the details). Check it the same way the report does: the
   newest record in `.mishe-tauftauf/private/captures/*.btsnoop` must be minutes old, not hours.
   Then, with the units started and the status `connected`, feed pure silence from
-  the hub to the audio service for longer than the longest baseline uptime (e.g. 8 hours; the
-  sender paces by bytes sent, so `cat /dev/zero` is paced at the audio rate):
-  `timeout 8h sh -c 'cat /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990'`. Then run
+  the hub to the audio service for longer than the longest baseline link (the last one was up
+  11 h 24 m when the capture ended, so e.g. 12 hours; the sender paces by bytes sent, so
+  `cat /dev/zero` is paced at the audio rate):
+  `timeout 12h sh -c 'cat /dev/zero | zig-out/bin/netaudio send 127.0.0.1 47990'`. Then run
   `zig build drops -- .mishe-tauftauf/private/captures/*.btsnoop` and compare the last link's
   uptime with the baseline. A link that stays up for the whole silent window supports "yes"; a
   `0x13` drop during the stream shows silence does not prevent idle power-off, and its uptime is

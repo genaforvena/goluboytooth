@@ -46,9 +46,10 @@ closed and 11 h 24 m at the capture's record end, longer than any link the speak
 ## What this means for row 3.1
 
 With no audio sent, the speaker ended every completed link itself, at times spread from seconds
-to five hours. That is the baseline the silent-stream experiment compares against: a link that
-stays up past 5 h 02 m under silence supports "silence stops idle power-off"; a `0x13` drop
-during the stream answers "no", with its uptime as the result.
+to five hours. That is the baseline the silent-stream experiment compares against: the longest
+link the speaker had ended lasted 5 h 02 m, and the last link was already up 11 h 24 m when the
+capture ended, so a silent link that stays up well past 11 h 24 m supports "silence stops idle
+power-off"; a `0x13` drop during the stream answers "no", with its uptime as the result.
 
 ## Silent-stream experiment (row 3.1)
 
