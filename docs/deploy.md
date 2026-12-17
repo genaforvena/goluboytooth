@@ -53,9 +53,9 @@ bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
 Use a free port, not 47990: on the hub the running audio service already listens there, and the
-receiver fails with `AddressInUse`. 47992 here and 47991 below are only examples. `netaudio
-receive` exits on SIGTERM, but the port can stay bound for a moment after `kill`, so a rerun right
-away may fail with `AddressInUse`: wait a second or pick another port.
+receiver fails with `AddressInUse`. The ports below (47992, 47991) are only examples; if one is still
+busy, pick another. `netaudio receive` exits on SIGTERM, but the port can stay bound for a moment
+after `kill`, so a rerun right away may fail with `AddressInUse`: wait a second or pick another port.
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
@@ -66,6 +66,7 @@ head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47992
 sleep 0.3
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
+# `kill` ends the receiver with SIGTERM, so `wait` reports 143 (128+15): expected, not a failure.
 [ "$(tr -d '\0' < "$tmp/out" | wc -c)" -eq 3840 ] &&
   [ "$(tr -d '\0A' < "$tmp/out" | wc -c)" -eq 0 ] &&
   echo "connected: received the exact 3840 bytes once"
