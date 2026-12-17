@@ -10,7 +10,9 @@ killed, reset or switched off, and the system comes back without a human.
 **State:** the first half works, the rest waits for hardware. A Bose SoundLink Revolve is paired
 with a Linux box that keeps it connected; its 24-hour link baseline is recorded (see
 [the report](docs/baseline-report.md)). No recording has been made since 2026-12-17 07:16Z, so
-the speaker's state after that is UNKNOWN even though the connect loop still reports `connected`.
+the link's history after that is UNKNOWN: `bluetoothctl info` shows whether it is connected right
+now, but not how long it has been up or whether it dropped and came back. The connect loop still
+reports `connected`; that word is only its last pass, not a live check.
 
 Working today, without the speaker:
 
