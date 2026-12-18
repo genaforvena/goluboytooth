@@ -44,8 +44,9 @@ Working today, without the speaker:
 
 ## Tests
 
-`zig build test` runs everything (no radio or speaker needed); its last line prints how many
-tests ran. To run one test, name it with a filter:
+`zig build test` runs everything (no radio or speaker needed) and prints nothing on success.
+For the count and per-test lines, run `zig test src/root.zig`: it ends with `All N tests passed.`
+To run one test, name it with a filter:
 
 ```sh
 zig test src/root.zig --test-filter "refused connect"
