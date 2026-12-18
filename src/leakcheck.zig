@@ -126,12 +126,18 @@ fn isKeyValue(text: []const u8) bool {
 }
 
 fn hasKey(data: []const u8) bool {
-    // "key=" is how BlueZ writes it in its info file, under a [LinkKey] heading.
-    const labels = [_][]const u8{ "linkkey", "link key", "longtermkey", "key=" };
+    // "Key=" is how BlueZ writes it in its info file, under a [LinkKey] heading.
+    const labels = [_][]const u8{ "linkkey", "link key", "longtermkey", "key" };
     for (0..data.len) |i| {
         for (labels) |label| {
             if (!ascii.startsWithIgnoreCase(data[i..], label)) continue;
             var j = i + label.len;
+            if (std.mem.eql(u8, label, "key")) {
+                // Require an "=" so prose like "key is ..." is not treated as a label.
+                while (j < data.len and (data[j] == ' ' or data[j] == '\t')) j += 1;
+                if (j == data.len or data[j] != '=') continue;
+                j += 1;
+            }
             for (0..5) |_| {
                 if (isKeyValue(data[j..])) return true;
                 if (j == data.len or ascii.isAlphanumeric(data[j]) or data[j] == '_') break;
@@ -271,10 +277,13 @@ test "rejects spaced and BlueZ link keys" {
     try expectCheck("a.txt", "Link key: " ++ spaced_key, "a.txt: bonding key\n");
     try expectCheck("a.txt", "LinkKey " ++ spaced_key ++ "\n", "a.txt: bonding key\n");
     try expectCheck("info", "[LinkKey]\nKey=" ++ bare_key ++ "\nType=4\n", "info: bonding key\n");
+    try expectCheck("a.txt", "key = " ++ bare_key ++ "\n", "a.txt: bonding key\n");
+    try expectCheck("a.txt", "Key\t=\t" ++ spaced_key ++ "\n", "a.txt: bonding key\n");
 }
 
 test "accepts ordinary code and placeholders" {
     try expectCheck("a.py", "print('AA:BB:CC:DD:EE:FF', '12:34:56')\n", "");
+    try expectCheck("a.txt", "key = \"value\"\nthe key is short\n", "");
 }
 
 test "rejects an address in a file name without repeating it" {
