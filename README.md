@@ -29,9 +29,9 @@ Working today, without the speaker:
   (32 digits), an optional separator between bytes, right after a `LinkKey`, `Link key`,
   `LongTermKey` or `Key=` label (`Key =` with whitespace before `=` also counts). It does not flag
   an unlabeled 32-digit hex string, so keep those out by hand. It accepts ordinary code and the
-  placeholder addresses `00:00:00:00:00:00`, `AA:BB:CC:DD:EE:FF` and `11:22:33:44:55:66`: an
+  exact placeholder addresses `00:00:00:00:00:00`, `AA:BB:CC:DD:EE:FF` and `11:22:33:44:55:66`: an
   example copied from documentation will not be flagged, so do not rely on it to prove the check
-  works.
+  works (an address with anything else around it, such as a real prefix, still counts).
 - A second computer can play to the speaker over the network without knowing it is Bluetooth. The
   hub's audio service buffers 5 seconds, so a link gap shorter than that loses no audio. The
   datagram format is in `src/netaudio.zig`.
