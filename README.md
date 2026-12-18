@@ -44,7 +44,7 @@ Working today, without the speaker:
 
 ## Tests
 
-`zig build test` runs everything (91 tests, no radio or speaker needed). To run one test, name it
+`zig build test` runs everything (92 tests, no radio or speaker needed). To run one test, name it
 with a filter:
 
 ```sh
