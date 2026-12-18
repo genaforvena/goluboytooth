@@ -74,16 +74,21 @@ wait "$pid" 2>/dev/null || true
   echo "connected: received the exact 3840 bytes once"
 
 # With any other status the receiver must emit nothing at all (separate port: 47992 may still be
-# releasing from the killed process).
+# releasing from the killed process). The error file is checked too: a receiver that died at start
+# (e.g. `AddressInUse`) emits nothing either, so an empty output alone proves nothing.
 printf 'not-connected\n' > "$tmp/status"
-zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" &
+zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" 2> "$tmp/err" &
 pid=$!
 sleep 0.2
 head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47991
 sleep 0.2
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
-[ ! -s "$tmp/none" ] && echo "not-connected: emitted nothing"
+if [ ! -s "$tmp/none" ] && [ ! -s "$tmp/err" ]; then
+  echo "not-connected: emitted nothing"
+else
+  echo "not-connected: FAILED: $(wc -c < "$tmp/none") bytes of output; $tmp/err starts: $(head -n 1 "$tmp/err")"
+fi
 rm -rf "$tmp"
 ```
 

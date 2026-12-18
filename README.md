@@ -25,7 +25,10 @@ Working today, without the speaker:
   To get one, record with `btmon -w FILE.snoop` while the speaker connects, or take a file
   from `.mishe-tauftauf/private/captures/` on the hub, then pass it as `FILE`.
 - `tools/leakcheck.sh --staged|--tracked` refuses a device address, a radio capture or a bonding
-  key before they reach git (the pre-commit hook and CI run it). It accepts ordinary code and the
+  key before they reach git (the pre-commit hook and CI run it). A bonding key is 16 bytes of hex
+  (32 digits), an optional separator between bytes, right after a `LinkKey`, `Link key`,
+  `LongTermKey` or `Key=` label. It does not flag an unlabeled 32-digit hex string or `key = <hex>`
+  with a space before `=`, so keep those out by hand. It accepts ordinary code and the
   placeholder addresses `00:00:00:00:00:00`, `AA:BB:CC:DD:EE:FF` and `11:22:33:44:55:66`: an
   example copied from documentation will not be flagged, so do not rely on it to prove the check
   works.
