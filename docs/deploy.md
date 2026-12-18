@@ -127,12 +127,16 @@ BlackHole, then:
 ffmpeg -f avfoundation -i ":BlackHole 2ch" -f s16le -ar 48000 -ac 2 - | ./netaudio send HUB_IP 47990
 ```
 
-On a Linux desktop, capture the current default output's monitor without changing the default:
+On a Linux desktop, capture the current default output's monitor without changing the default
+(PipeWire 1.0.5's `pw-cat` has no `--raw`; `s16` comes from `--format`, and the trailing `-` is
+required or it fails with "filename or - argument missing"):
 
 ```sh
-pw-cat --record --raw --rate 48000 --channels 2 --format s16 \
-  --target "$(pactl get-default-sink).monitor" | ./netaudio send HUB_IP 47990
+pw-cat --record --rate 48000 --channels 2 --format s16 \
+  --target "$(pactl get-default-sink).monitor" - | ./netaudio send HUB_IP 47990
 ```
+
+An idle sink produces no monitor data, so a silent desktop records 0 bytes until something plays.
 
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.
