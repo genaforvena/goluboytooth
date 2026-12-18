@@ -61,7 +61,8 @@ checked (2026-12-18 22:45Z, 26 h 34 m after both started 2026-12-17 20:11:37Z), 
 the audio unit active. The receiver had restarted once at 2026-12-17T20:11:35Z (journal:
 `Terminated`, `playback stopped; retrying` then `speaker sink found`), so the silence had a short
 break there; treat the stream as continuous apart from it. The user-space link-status, rewritten
-every pass, read `connected` at 12:39:32Z, 12:58Z, 21:07Z and 2026-12-18 14:09Z.
+every pass, has read `connected` at every check so far: 12:39:32Z, 12:58Z, 21:07Z, 2026-12-18
+14:09Z and 22:49Z.
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
 04:39:32Z–07:16:17Z of the stream (2 h 37 m), and `zig build drops` reports
