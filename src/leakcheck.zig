@@ -37,6 +37,12 @@ fn isPair(data: []const u8, i: usize, comptime isWord: fn (u8) bool) bool {
     return i + 2 == data.len or !isWord(data[i + 2]);
 }
 
+fn isExactPlaceholder(data: []const u8, start: usize, end: usize) bool {
+    if (start > 0 and ascii.isAlphanumeric(data[start - 1])) return false;
+    if (end < data.len and ascii.isAlphanumeric(data[end])) return false;
+    return isPlaceholder(data[start..end]);
+}
+
 /// Is there a chain of pairs, joined by single separators, whose length `wanted` accepts?
 fn hasChain(
     data: []const u8,
@@ -56,7 +62,7 @@ fn hasChain(
             end += 3;
             count += 1;
         }
-        if (wanted(count) and !isPlaceholder(data[i..end])) return true;
+        if (wanted(count) and !isExactPlaceholder(data, i, end)) return true;
         i = end;
     }
     return false;
@@ -284,6 +290,11 @@ test "rejects spaced and BlueZ link keys" {
 test "accepts ordinary code and placeholders" {
     try expectCheck("a.py", "print('AA:BB:CC:DD:EE:FF', '12:34:56')\n", "");
     try expectCheck("a.txt", "key = \"value\"\nthe key is short\n", "");
+}
+
+test "rejects a placeholder with a letter glued on" {
+    try expectCheck("a.txt", "x" ++ "00:00:00:00:00:00\n", "a.txt: device address\n");
+    try expectCheck("a.txt", "00:00:00:00:00:00" ++ "x\n", "a.txt: device address\n");
 }
 
 test "rejects an address in a file name without repeating it" {
