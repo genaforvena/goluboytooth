@@ -44,6 +44,8 @@ want=$(tr -d '\n' < "$devices" 2>/dev/null |
 speaker_sink() {
   pactl list short sinks 2>/dev/null |
     while read -r id name _; do
+      # Fail closed: a non-numeric id is not a usable sink index.
+      case "$id" in ''|*[!0-9]*) continue ;; esac
       addr=$(printf '%s' "$name" | sed -n 's/^bluez_output\.//p' |
         tr 'A-F' 'a-f' | tr -d ':_-')
       case "$addr" in
@@ -83,8 +85,10 @@ sink_volume() {
 
 # Print the sink id currently carrying the given sink-input, or nothing when it is gone.
 input_sink() {
+  # Fail closed on a non-numeric requested id or observed sink id.
+  case "$1" in ''|*[!0-9]*) return 0 ;; esac
   pactl list short sink-inputs 2>/dev/null |
-    awk -v id="$1" '$1 == id { print $2; exit }'
+    awk -v id="$1" '($1 == id) && ($2 ~ /^[0-9]+$/) { print $2; exit }'
 }
 
 # The link word from the connect loop's file and whether that file is fresh (<= 30 s), the
@@ -110,8 +114,8 @@ id_json() {
 
 vol_json() {
   case "$1" in
-    ''|*[!0-9]*) printf 'null' ;;
-    *) printf '%s' "$1" ;;
+    0|[1-9]|[1-9][0-9]|100) printf '%s' "$1" ;;
+    *) printf 'null' ;;
   esac
 }
 
@@ -157,7 +161,7 @@ publish_status() {
 note_volume() {
   st_volume=""
   case "$1" in
-    *[0-9]%) st_volume=${1%\%} ;;
+    0%|[1-9]%|[1-9][0-9]%|100%) st_volume=${1%\%} ;;
   esac
 }
 
@@ -317,7 +321,7 @@ while :; do
         echo "audio: stream linked to the speaker sink"
         state=linked
       else
-        echo "audio: stream not on the speaker sink; restarting"
+        echo "audio: stream not on the speaker sink; will retry move"
         if [ -z "$on" ]; then st_error="stream_vanished"; else st_error="move_back_failed"; fi
       fi
       publish_status

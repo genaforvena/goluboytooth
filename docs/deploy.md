@@ -54,9 +54,9 @@ Fields: `written` (unix seconds; a missing/unreadable file or one older than 30 
 UNKNOWN), `link` and `link_fresh` (the word from `link-status`: `connected`, `not-connected` or
 `unknown`, and whether that file was modified within 30 seconds), `speaker_sink` (speaker sink
 id or null), `stream_sink` (the sink id actually carrying the stream, or null), `linked` (true
-only when a stream exists on the speaker sink), `flowing` (true only when `linked` and the link
+only when a numeric stream exists on the numeric speaker sink; non-numeric sink or sink-input ids are treated as absent), `flowing` (true only when `linked` and the link
 is fresh `connected`; false means the stream is not draining), `volume` (observed sink
-percentage or null), and `error` (the last route/send error code: `no_speaker_sink`,
+percentage 0..100, out-of-range or non-numeric readbacks are null), and `error` (the last route/send error code: `no_speaker_sink`,
 `move_failed`, `move_back_failed`, `stream_missing`, `stream_vanished`, `pipeline_stopped` or
 `pipeline_error`, cleared to null once the stream is linked and healthy; it never reports
 `linked` or `flowing` while the stream is on another sink). The old `link-status` file stays

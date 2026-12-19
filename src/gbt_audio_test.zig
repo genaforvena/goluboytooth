@@ -19,7 +19,9 @@ const fake_pactl =
     \\  list)
     \\    case "$2 $3" in
     \\      "short sinks")
-    \\        if [ -n "${FAKE_PRESENT:-}" ] && [ ! -f "$FAKE_PRESENT" ]; then
+    \\        if [ "${FAKE_LYING_SINK_ID:-0}" = 1 ]; then
+    \\          printf 'abc bluez_output.aa_bb_cc_dd_ee_ff.1\n'
+    \\        elif [ -n "${FAKE_PRESENT:-}" ] && [ ! -f "$FAKE_PRESENT" ]; then
     \\          :
     \\        elif [ "${FAKE_PROFILE_SWITCH:-0}" = 1 ] && [ -f "$FAKE_MOVED" ]; then
     \\          n=0
@@ -43,7 +45,9 @@ const fake_pactl =
     \\        fi
     \\        ;;
     \\      "short sink-inputs")
-    \\        if [ -f "$FAKE_STATE" ]; then cat "$FAKE_STATE"; fi
+    \\        if [ "${FAKE_LYING_SINK_ID:-0}" = 1 ]; then
+    \\          printf 'abc 48\n'
+    \\        elif [ -f "$FAKE_STATE" ]; then cat "$FAKE_STATE"; fi
     \\        ;;
     \\    esac
     \\    ;;
@@ -55,6 +59,7 @@ const fake_pactl =
     \\  get-sink-volume)
     \\    v=100
     \\    [ -f "$FAKE_VOLUME" ] && v=$(cat "$FAKE_VOLUME")
+    \\    [ -n "${FAKE_GET_VOLUME:-}" ] && v=$FAKE_GET_VOLUME
     \\    printf 'Volume: front-left: 65536 / %s%% / 0.00 dB\n' "$v"
     \\    ;;
     \\  move-sink-input)
@@ -144,6 +149,8 @@ const Options = struct {
     link_word: ?[]const u8 = null,
     link_stale: bool = false,
     stop_after_ticks: ?u8 = null,
+    lying_sink_id: bool = false,
+    get_volume: ?[]const u8 = null,
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -211,6 +218,8 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_PROFILE_SWITCH", if (opts.profile_switch) "1" else "0");
     try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else "1");
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
+    if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
+    if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);
     if (opts.reconnect) {
         try tmp.dir.writeFile(io, .{ .sub_path = "present", .data = "" });
         try tmp.dir.writeFile(io, .{ .sub_path = "sink-id", .data = "3735\n" });
@@ -252,7 +261,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     return .{
         .out = result.stdout,
         .log = try tmp.dir.readFileAlloc(io, "log", arena, .limited(1 << 20)),
-        .state = try tmp.dir.readFileAlloc(io, "state", arena, .limited(1 << 20)),
+        .state = tmp.dir.readFileAlloc(io, "state", arena, .limited(1 << 20)) catch "",
         .sleep_log = try tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)),
         .volume = tmp.dir.readFileAlloc(io, "sink-volume", arena, .limited(1 << 20)) catch "",
         .stream = tmp.dir.readFileAlloc(io, "stream-status", arena, .limited(1 << 20)) catch "",
@@ -477,4 +486,38 @@ test "stream status shows the actual sink and refuses a healthy route when the s
     try std.testing.expect(!st.linked);
     try std.testing.expect(!st.flowing);
     try std.testing.expectEqualStrings("no_speaker_sink", st.@"error".?);
+}
+
+test "stream status treats non-numeric sink and input ids as absent" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{ .lying_sink_id = true, .link_word = "connected\n" });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.speaker_sink);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.stream_sink);
+    try std.testing.expect(!st.linked);
+    try std.testing.expect(!st.flowing);
+    try std.testing.expectEqualStrings("no_speaker_sink", st.@"error".?);
+    try std.testing.expect(std.mem.find(u8, f.stream, "\"linked\":true") == null);
+    try std.testing.expect(std.mem.find(u8, f.stream, "\"flowing\":true") == null);
+}
+
+test "stream status ignores an out-of-range volume readback" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .get_volume = "999",
+        .link_word = "connected\n",
+        .stop_after_ticks = 2,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(st.linked);
+    try std.testing.expect(st.flowing);
+    try std.testing.expectEqual(@as(?u8, null), st.volume);
+    try std.testing.expect(std.mem.find(u8, f.stream, "999") == null);
+    try std.testing.expect(std.mem.find(u8, f.stream, "\"volume\":null") != null);
 }
