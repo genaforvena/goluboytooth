@@ -10,8 +10,10 @@ after that is UNKNOWN here. The capture writer did not stop because the speaker 
 aborted at 07:16:17Z with `*** buffer overflow detected ***: terminated`, and
 `gbt-btmon.service` then failed with `core-dump` and was not restarted (a transient unit; only a
 person with root can start it again). The hub's connect loop holds the speaker as of
-2026-12-17 04:33Z, but `~/.config/goluboytooth/link-status` is only its last pass and stays
-`connected` even when the loop is stuck; it is not evidence for rows 2.6–2.8 or 3.1.
+2026-12-17 04:33Z, but `~/.config/goluboytooth/link-status` is only its last pass: it stays
+`connected` even when the loop is stuck or when the link dropped and came back between two
+passes (2026-12-19 09:38Z, see below). A recent modification time proves the loop is alive
+(it rewrites the file every pass); the file alone is not evidence for rows 2.6–2.8 or 3.1.
 
 ## Coverage
 
