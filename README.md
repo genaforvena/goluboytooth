@@ -11,8 +11,11 @@ killed, reset or switched off, and the system comes back without a human.
 with a Linux box that keeps it connected; its 24-hour link baseline is recorded (see
 [the report](docs/baseline-report.md)). No recording has been made since 2026-12-17 07:16Z, so
 the link's history after that is UNKNOWN: `bluetoothctl info` shows whether it is connected right
-now, but not how long it has been up or whether it dropped and came back. The connect loop still
-reports `connected`; that word is only its last pass, not a live check.
+now, but not how long it has been up or whether it dropped and came back. Observed 2026-12-19
+07:40Z: the connect loop process is alive and rewrites its status every pass
+(`~/.config/goluboytooth/link-status` modified seconds earlier, `connected`), and `bluetoothctl
+info` shows the speaker connected. That is live evidence the link is up now; the capture gap
+still hides its history.
 
 Working today, without the speaker:
 
@@ -37,10 +40,10 @@ Working today, without the speaker:
   datagram format is in `src/netaudio.zig`.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
-  a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub: it
-  reported `speaker: connected` at start. That status is the loop's last pass, not a live check;
-  the last capture record is 07:16Z, so the link after that is UNKNOWN (see
-  [Deploying](docs/deploy.md)).
+  a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
+  status is only the last pass, but at 2026-12-19 07:40Z the loop process was alive and the
+  status file was freshly rewritten, so the link was up then. Its history since the capture
+  stopped at 07:16Z is UNKNOWN (see [Deploying](docs/deploy.md)).
 
 ## Tests
 
