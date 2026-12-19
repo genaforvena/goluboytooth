@@ -50,7 +50,7 @@ To run one test, name it with a filter:
 
 ```sh
 zig test src/root.zig --test-filter "refused connect"
-zig test src/root.zig --test-filter btsnoop      # one file's tests: btsnoop, reconcile, netaudio
+zig test src/root.zig --test-filter btsnoop      # the 28 btsnoop tests, plus the root test
 ```
 
 A filter that matches nothing is not an error: it prints `All 1 tests passed` with only the
