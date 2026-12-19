@@ -35,6 +35,10 @@ it reads (`audio: speaker sink found; volume ...`). Because `pw-play` silently f
 default sink when `--target` does not resolve at startup, the bridge checks each new sink-input,
 moves it to the speaker sink if it landed elsewhere, and restarts the pipeline if it cannot;
 its journal shows `audio: stream linked to the speaker sink` when the stream is on the speaker.
+It keeps checking once per second while the stream plays (`GBT_VERIFY_INTERVAL` overrides this):
+if the speaker sink disappears (profile switch, reconnect) it logs
+`audio: speaker sink lost; waiting for it to return`, then moves the stream back when the sink
+returns, or restarts the pipeline if the move fails or the sink-input vanishes.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`

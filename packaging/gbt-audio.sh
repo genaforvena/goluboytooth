@@ -5,6 +5,7 @@ set -u
 status="${GBT_LINK_STATUS:-$HOME/.config/goluboytooth/link-status}"
 port="${GBT_PORT:-47990}"
 bin="${GBT_NETAUDIO:-$HOME/.local/bin/netaudio}"
+verify="${GBT_VERIFY_INTERVAL:-1}"
 devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
 # The bonded speaker's address, normalized to lowercase hex without separators, so only its
 # bluez_output sink is used. Never printed: device addresses stay out of logs.
@@ -26,10 +27,18 @@ speaker_sink() {
     done
 }
 
+# Print the sink id currently carrying the given sink-input, or nothing when it is gone.
+input_sink() {
+  pactl list short sink-inputs 2>/dev/null |
+    awk -v id="$1" '$1 == id { print $2; exit }'
+}
+
 # pw-play silently falls back to the default sink when its --target does not resolve yet
 # (verified with an unknown target: the stream landed on the default sink with no error).
 # Check the new sink-input after each start, move it to the speaker if it landed elsewhere,
-# and restart the pipeline if it cannot be put on the speaker sink.
+# and restart the pipeline if it cannot be put on the speaker sink. Keep checking while it
+# plays: a profile switch or reconnect can move the live stream to the default sink, or make
+# the speaker sink vanish and return under a new id, without pw-play exiting.
 while :; do
   sink=""
   sink_id=""
@@ -65,25 +74,68 @@ while :; do
     kill -0 "$play_pid" 2>/dev/null || break
     tries=$((tries + 1))
   done
+  linked=0
   if [ -n "$input" ]; then
-    on=$(pactl list short sink-inputs 2>/dev/null |
-      awk -v id="$input" '$1 == id { print $2; exit }')
+    on=$(input_sink "$input")
     if [ "$on" != "$sink_id" ]; then
       echo "audio: stream landed on another sink; moving it to the speaker"
       pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
-      on=$(pactl list short sink-inputs 2>/dev/null |
-        awk -v id="$input" '$1 == id { print $2; exit }')
+      on=$(input_sink "$input")
     fi
     if [ "$on" = "$sink_id" ]; then
       echo "audio: stream linked to the speaker sink"
+      linked=1
     else
       echo "audio: stream not on the speaker sink; restarting"
-      kill "$play_pid" 2>/dev/null || true
     fi
   else
     echo "audio: stream did not appear; restarting"
-    kill "$play_pid" 2>/dev/null || true
   fi
+  if [ "$linked" = 1 ]; then
+    state=linked
+    while kill -0 "$play_pid" 2>/dev/null; do
+      sleep "$verify"
+      kill -0 "$play_pid" 2>/dev/null || break
+      line=$(speaker_sink)
+      if [ -n "$line" ]; then
+        sink_id=${line%% *}
+        sink=${line#* }
+      else
+        sink_id=""
+        sink=""
+      fi
+      on=$(input_sink "$input")
+      if [ -z "$on" ]; then
+        echo "audio: stream sink-input vanished; restarting"
+        break
+      fi
+      if [ -z "$sink" ]; then
+        if [ "$state" != lost ]; then
+          echo "audio: speaker sink lost; waiting for it to return"
+          state=lost
+        fi
+        continue
+      fi
+      if [ "$on" = "$sink_id" ]; then
+        if [ "$state" != linked ]; then
+          echo "audio: stream linked to the speaker sink"
+          state=linked
+        fi
+        continue
+      fi
+      echo "audio: stream left the speaker sink; moving it back"
+      pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
+      on=$(input_sink "$input")
+      if [ "$on" = "$sink_id" ]; then
+        echo "audio: stream linked to the speaker sink"
+        state=linked
+      else
+        echo "audio: stream not on the speaker sink; restarting"
+        break
+      fi
+    done
+  fi
+  kill "$play_pid" 2>/dev/null || true
   wait "$play_pid" 2>/dev/null || true
   echo "audio: playback stopped; retrying"
   sleep 2
