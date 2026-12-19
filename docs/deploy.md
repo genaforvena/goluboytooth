@@ -71,7 +71,8 @@ wait "$pid" 2>/dev/null || true
 # `kill` ends the receiver with SIGTERM, so `wait` reports 143 (128+15): expected, not a failure.
 [ "$(tr -d '\0' < "$tmp/out" | wc -c)" -eq 3840 ] &&
   [ "$(tr -d '\0A' < "$tmp/out" | wc -c)" -eq 0 ] &&
-  echo "connected: received the exact 3840 bytes once"
+  echo "connected: received the exact 3840 bytes once" ||
+  echo "connected: FAILED: $(wc -c < "$tmp/out") bytes; if the receiver printed AddressInUse, pick another port"
 
 # With any other status the receiver must emit nothing at all (separate port: 47992 may still be
 # releasing from the killed process). The error file is checked too: a receiver that died at start
