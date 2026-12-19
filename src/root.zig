@@ -3,6 +3,7 @@ const std = @import("std");
 pub const bluez = @import("bluez.zig");
 pub const btsnoop = @import("btsnoop.zig");
 pub const dbus = @import("dbus.zig");
+pub const gbt_audio_test = @import("gbt_audio_test.zig");
 pub const leakcheck = @import("leakcheck.zig");
 pub const netaudio = @import("netaudio.zig");
 pub const main = @import("main.zig");
