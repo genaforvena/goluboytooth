@@ -761,6 +761,43 @@ pub fn step(world: anytype, bridge: *Bridge, chunk: []u8) bool {
     return got_any;
 }
 
+/// Control datagram asking whether the hub route is ready to accept audio. Eight bytes is
+/// shorter than any valid audio datagram (header + one stereo frame = 12), so it can never be
+/// mistaken for audio.
+pub const probe_magic = "GBTREADY";
+pub const probe_ready = "READY\n";
+pub const probe_not_ready = "NOT-READY\n";
+/// How long `netaudio send` waits for the hub's readiness answer before failing.
+pub const ready_wait_s = 5;
+pub const probe_retry_ms = 200;
+
+pub const ReadyState = enum { ready, not_ready, timeout };
+
+/// Ask the hub route whether it is ready to accept audio: send the probe, retry until `wait_ms`
+/// elapses, and return ready, not_ready, or timeout. Only the hub's exact reply counts.
+pub fn awaitReady(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, wait_ms: u32, retry_ms: u32) !ReadyState {
+    const start_ns = Io.Clock.awake.now(io).nanoseconds;
+    const deadline_ns = start_ns + @as(i96, wait_ms) * std.time.ns_per_ms;
+    var reply_buf: [32]u8 = undefined;
+    while (true) {
+        try socket.send(io, dest, probe_magic);
+        const sent_ns = Io.Clock.awake.now(io).nanoseconds;
+        const slice_end_ns = @min(deadline_ns, sent_ns + @as(i96, retry_ms) * std.time.ns_per_ms);
+        while (true) {
+            const now_ns = Io.Clock.awake.now(io).nanoseconds;
+            if (now_ns >= slice_end_ns) break;
+            const msg = socket.receiveTimeout(io, &reply_buf, .{ .deadline = .{ .raw = .fromNanoseconds(slice_end_ns), .clock = .awake } }) catch |err| switch (err) {
+                error.Timeout => break,
+                else => return err,
+            };
+            if (!msg.from.eql(dest)) continue;
+            if (std.mem.eql(u8, msg.data, probe_ready)) return .ready;
+            if (std.mem.eql(u8, msg.data, probe_not_ready)) return .not_ready;
+        }
+        if (Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return .timeout;
+    }
+}
+
 /// Serve real UDP. Datagrams land in the ring; a chunk is drained to `out` (raw s16le file or
 /// pipe) whenever `speaker_up(link_ctx)` says the link is up. During a gap nothing is drained
 /// and reception continues: that is row 4.1. The caller owns the reconcile verdict.
@@ -813,6 +850,11 @@ pub const UdpServer = struct {
                 };
                 if (msg.flags.trunc or msg.data.len > max_datagram) {
                     bridge.stats.ignored += 1;
+                    continue;
+                }
+                if (msg.data.len == probe_magic.len and std.mem.eql(u8, msg.data, probe_magic)) {
+                    const reply = if (s.speaker_up(s.link_ctx)) probe_ready else probe_not_ready;
+                    s.socket.send(s.io, &msg.from, reply) catch {};
                     continue;
                 }
                 const rx_ns = Io.Clock.awake.now(s.io).nanoseconds;
@@ -1019,6 +1061,18 @@ pub fn main(init: std.process.Init) !u8 {
         const bind_addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.unspecified(0) };
         const socket = try bind_addr.bind(init.io, .{ .mode = .dgram });
         defer socket.close(init.io);
+        const ready = try awaitReady(init.io, &socket, &dest, ready_wait_s * 1000, probe_retry_ms);
+        if (ready != .ready) {
+            var err_buf: [256]u8 = undefined;
+            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
+            switch (ready) {
+                .not_ready => try stderr.interface.writeAll("netaudio: route not ready (speaker link is not connected or its status is stale)\n"),
+                .timeout => try stderr.interface.print("netaudio: hub unreachable or route not ready (no reply within {d}s)\n", .{ready_wait_s}),
+                .ready => unreachable,
+            }
+            try stderr.interface.flush();
+            return 1;
+        }
         var read_buf: [8192]u8 = undefined;
         var reader = std.Io.File.stdin().reader(init.io, &read_buf);
         try sendStream(init.io, &socket, &dest, &reader.interface);
@@ -2094,6 +2148,86 @@ fn writeVolumeMany(io: Io, path: []const u8, volume: u8, failed: *bool) void {
             return;
         };
     }
+}
+
+test "sender readiness probe succeeds on a healthy route" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48004) };
+    var sink_buf: [64 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    try std.testing.expectEqual(ReadyState.ready, try awaitReady(io, &sender, &addr, 500, 25));
+    try io.sleep(.fromMilliseconds(20), .awake);
+    // The probe is control only, never counted as a malformed audio datagram.
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "sender readiness probe reports a route that is not ready" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48005) };
+    var sink_buf: [64 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Down = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return false;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Down.speakerUp);
+    defer server.socket.close(io);
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    try std.testing.expectEqual(ReadyState.not_ready, try awaitReady(io, &sender, &addr, 500, 25));
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "sender readiness probe times out within its bound" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48006) };
+    // A bound socket that never answers: the hub is absent, not refusing with an ICMP error.
+    const silent = try addr.bind(io, .{ .mode = .dgram });
+    defer silent.close(io);
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+
+    const start = Io.Clock.awake.now(io).nanoseconds;
+    const state = try awaitReady(io, &sender, &addr, 150, 30);
+    const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
+    try std.testing.expectEqual(ReadyState.timeout, state);
+    try std.testing.expect(elapsed >= 140 * std.time.ns_per_ms);
+    try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
 }
 
 test "volume control: parse, default fallback, and atomic replace" {

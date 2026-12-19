@@ -106,8 +106,10 @@ wait "$pid" 2>/dev/null || true
   echo "connected: FAILED: $(wc -c < "$tmp/out") bytes; if the receiver printed AddressInUse, pick another port"
 
 # With any other status the receiver must emit nothing at all (separate port: 47992 may still be
-# releasing from the killed process). The error file is checked too: a receiver that died at start
-# (e.g. `AddressInUse`) emits nothing either, so an empty output alone proves nothing.
+# releasing from the killed process). The sender now also exits 1 with `netaudio: route not ready`
+# on stderr instead of streaming into a route that is not ready. The error file is checked too: a
+# receiver that died at start (e.g. `AddressInUse`) emits nothing either, so an empty output alone
+# proves nothing.
 printf 'not-connected\n' > "$tmp/status"
 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" 2> "$tmp/err" &
 pid=$!
@@ -146,6 +148,19 @@ needed on the Mac.
 
 Then copy `zig-out/bin/netaudio` to the iMac. The sender reads raw s16le, 48000 Hz, stereo from
 stdin and sends to the hub's UDP port 47990 (use the hub's numeric LAN address, `HUB_IP`).
+
+Before reading stdin, `netaudio send` asks the hub whether its route is ready: it sends an
+8-byte `GBTREADY` control datagram (never fed to the audio bridge) and retries every 200 ms for
+at most 5 seconds. The receiver answers `READY` only when its link-status file is fresh and
+`connected` (the same rule it uses before draining), and `NOT-READY` otherwise. A healthy route
+then streams and exits 0 at EOF. Failure exits 1 with one stderr line:
+- `netaudio: route not ready (speaker link is not connected or its status is stale)` when the
+  receiver answers `NOT-READY`.
+- `netaudio: hub unreachable or route not ready (no reply within 5s)` when the hub is down or no
+  receiver answers within the bounded wait.
+
+The probe is a startup check; a link gap after audio starts is still buffered by the hub, so a
+short gap loses no audio and does not stop the sender.
 
 Play a local file:
 
