@@ -195,7 +195,7 @@ test "a malformed or zero verify interval falls back to one second" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    for ([_][]const u8{ "abc", "0", "-1", "", "1.2.3", " " }) |bad| {
+    for ([_][]const u8{ "abc", "0", "-1", "", "1.2.3", " ", "0.0001", "0.05" }) |bad| {
         const f = try runBridge(arena, false, false, bad);
         try std.testing.expect(std.mem.find(u8, f.sleep_log, "1\n") != null);
         if (bad.len > 0) {

@@ -6,12 +6,18 @@ status="${GBT_LINK_STATUS:-$HOME/.config/goluboytooth/link-status}"
 port="${GBT_PORT:-47990}"
 bin="${GBT_NETAUDIO:-$HOME/.local/bin/netaudio}"
 verify="${GBT_VERIFY_INTERVAL:-1}"
-# A malformed or non-positive interval makes sleep fail at once, which turns the monitor
-# loop into a fork loop; use one second instead.
+# A malformed, non-positive or sub-0.1 interval makes sleep return at once (or nearly
+# at once), which turns the monitor loop into a fork loop; use one second instead.
 case "$verify" in
   ''|.*|*.|*.*.*|*[!0-9.]*) verify=1 ;;
-  *[1-9]*) ;;
-  *) verify=1 ;;
+  *.*)
+    int=${verify%%.*}
+    frac=${verify#*.}
+    case "$int" in *[1-9]*) ;; *)
+      case "$frac" in [1-9]*) ;; *) verify=1 ;; esac ;;
+    esac ;;
+  *)
+    case "$verify" in *[1-9]*) ;; *) verify=1 ;; esac ;;
 esac
 devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
 # The bonded speaker's address, normalized to lowercase hex without separators, so only its
