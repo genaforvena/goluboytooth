@@ -14,10 +14,9 @@ the link's history after that is mostly UNKNOWN: `bluetoothctl info` shows wheth
 right now, but not how long it has been up. The connect loop's journal is the one exception: it
 printed `UNKNOWN (unreachable)` at 2026-12-18 21:11Z and `connected` again at 21:14Z (3 minutes),
 and again `UNKNOWN (unreachable)` at 2026-12-19 09:33Z with `connected` 16 s later, so the loop
-saw the link lost and restored twice. Observed 2026-12-19 19:01Z: the connect loop process is
-alive and rewrites its status every pass (`~/.config/goluboytooth/link-status` modified seconds
-earlier, `connected`). That is live evidence the link is up now; the capture gap still hides its
-history.
+restored twice. Checked 2026-12-19 19:07Z: the connect loop process is alive and rewrites its
+status every pass (`~/.config/goluboytooth/link-status` modified seconds earlier, `connected`).
+That is live evidence the link is up now; the capture gap still hides its history.
 
 Working today, without the speaker:
 
@@ -49,7 +48,7 @@ Working today, without the speaker:
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
-  status is only the last pass, but at 2026-12-19 19:01Z the loop process was alive and the
+  status is only the last pass, but at 2026-12-19 19:07Z the loop process was alive and the
   status file was freshly rewritten, so the link was up then. Its history since the capture
   stopped at 07:16Z is mostly UNKNOWN, except the two drops the journal shows (see State above and
   [Deploying](docs/deploy.md)).
