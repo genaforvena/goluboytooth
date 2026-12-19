@@ -55,27 +55,44 @@ power-off"; a `0x13` drop during the stream answers "no", with its uptime as the
 
 ## Silent-stream experiment (row 3.1)
 
-A silent stereo stream began at 2026-12-17T04:39:32Z by sending zeros to the hub's audio receiver;
-the sender's `timeout` exited at 12:39:32Z (rc=124). That did not end the silence at the speaker:
-the receiver underruns with silence when the ring is empty, so `netaudio receive` kept writing
-silence to `pw-play`. Re-measured 2026-12-19 10:35Z (over 2 s, `ps` shows both processes started
-2026-12-17 20:11:37Z), the two processes' byte counters still grow at the audio rate
+A silent stereo stream was sent to the hub's audio receiver starting 2026-12-17T04:39:32Z;
+the sender's `timeout` exited at 12:39:32Z (rc=124). That did not end the input: the receiver
+underruns with silence when the ring is empty, so `netaudio receive` kept writing silence to
+`pw-play`. Re-measured 2026-12-19 10:35Z (over 2 s, `ps` shows both processes started
+2026-12-17 20:11:37Z), the two processes' byte counters still grew at the audio rate
 (`/proc/PID/io`: `netaudio` `wchar` 384,000 B in 2 s, about 192 KB/s, i.e. 48 kHz stereo s16),
 with the audio unit active. The receiver had restarted once at 2026-12-17T20:11:35Z (journal:
-`Terminated`, `playback stopped; retrying` then `speaker sink found`), so the silence had a short
-break there; treat the stream as continuous apart from it. The connect loop prints only when its
-status changes; its journal shows the speaker was `UNKNOWN (unreachable)` twice during the stream:
-2026-12-18 21:11:50Z to `connected` at 21:14:54Z (3 m 4 s) and 2026-12-19 09:33:13Z to
-`connected` at 09:33:29Z (16 s). The stream processes were not restarted across either. BlueZ's
-journal shows a third, shorter disturbance at 2026-12-19 09:38:11Z (`ext_io_disconnected`,
+`Terminated`, `playback stopped; retrying` then `speaker sink found`).
+
+**The stream did not reach the speaker until 2026-12-19 11:29Z.** The witness checked the live
+PipeWire sink-input at 11:29Z: from 2026-12-17 04:33Z the bridge's `pw-play` had been feeding
+the hub's default S/PDIF sink (`iec958`), not the BlueZ speaker sink, and the speaker sink
+volume was 43%. `pw-play --target=...` silently falls back to the default sink when the target
+does not resolve at startup. On 2026-12-19 the receiver logged `WriteFailed` at 11:29:22Z, the
+inner `pw-play` was killed at 11:29:54Z, a new receiver/player pair started at 11:29:56Z, and
+the speaker volume was set to 100% around 11:31Z. Commit `1deacfb` (11:44Z) makes the bridge
+set the speaker sink to 100%, check that each new sink-input is on the speaker sink, move it
+there or restart the pipeline if it cannot; the service restarted at 11:44:40Z and logged
+`audio: stream linked to the speaker sink`. So the speaker began receiving silence only at
+2026-12-19 11:29:56Z (11:44:40Z with the verifying bridge); the earlier window is not a
+silent-stream test at the speaker.
+
+The connect loop prints only when its status changes; its journal shows the speaker was
+`UNKNOWN (unreachable)` twice: 2026-12-18 21:11:50Z to `connected` at 21:14:54Z (3 m 4 s)
+and 2026-12-19 09:33:13Z to `connected` at 09:33:29Z (16 s). The inner receiver/player pair
+was not restarted across either event (it restarted at 11:29:54Z, after both). BlueZ's journal
+shows a third, shorter disturbance at 2026-12-19 09:38:11Z (`ext_io_disconnected`,
 `getpeername: Transport endpoint is not connected (107)`), followed a second later by Hands-Free
 traffic and a new AVRCP input device at 09:38:12Z, while the connect loop's status stayed
 `connected`. That reconnect fell between two loop status changes, so the loop's journal
-undercounts drops. So the link did not stay up continuously; the reason codes are UNKNOWN because
-the capture had already stopped (only errno 107 was logged, not an HCI reason).
+undercounts drops. All three disturbances happened while the stream was playing to `iec958`,
+not to the speaker, so they are unaccompanied link drops and say nothing about whether silence
+keeps the speaker on. The reason codes are UNKNOWN because the capture had already stopped
+(only errno 107 was logged, not an HCI reason).
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
-04:39:32Z–07:16:17Z of the stream (2 h 37 m), and `zig build drops` reports
+04:39:32Z–07:16:17Z of the sender's run (2 h 37 m), and during that part the stream was playing
+to `iec958`, not the speaker; `zig build drops` reports
 `UNKNOWN after 2026-12-17T07:16:17.005Z` for the second file. In that covered part link 8
 (connected 2026-12-16 19:51:37.844Z) had no `0x13` drop and had been up 11 h 24 m, already past
 the longest baseline link (5 h 02 m). The remaining 5 h 23 m before the sender exited, and
@@ -90,8 +107,8 @@ The row has no recorded answer: link-status and the service journal are not capt
 and the speaker could in principle have dropped and reconnected during the uncaptured gap.
 Row 3.1 is therefore `owner`: a person with root must restore the capture writer, then answer it
 from the capture records (a `0x13` inside the silence window means "no" with its uptime; link up
-with capture coverage through an end of silence means "yes"). Because the hub keeps emitting
-underrun silence after the sender exits, restoring the capture now observes an ongoing silent
-stream without starting a new run; to end the silence itself, stop the hub audio unit
-(`systemctl --user stop goluboytooth-audio.service`, which runs `gbt-audio` →
-`netaudio receive | pw-play`).
+with capture coverage through an end of silence means "yes"). The hub started writing underrun
+silence to the speaker only at 2026-12-19 11:44:40Z (verified bridge), so restoring the capture
+now observes that ongoing silent stream without starting a new run; to end the silence itself,
+stop the hub audio unit (`systemctl --user stop goluboytooth-audio.service`, which runs
+`gbt-audio` → `netaudio receive | pw-play`).
