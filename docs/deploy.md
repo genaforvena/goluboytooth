@@ -61,6 +61,23 @@ percentage 0..100, out-of-range or non-numeric readbacks are null), and `error` 
 `pipeline_error`, cleared to null once the stream is linked and healthy; it never reports
 `linked` or `flowing` while the stream is on another sink). The old `link-status` file stays
 unchanged for compatibility and is still passed to `netaudio receive`.
+The bridge also owns the Bose capture path (row 4.5). Its stable listener target is the named pipe
+`~/.config/goluboytooth/capture.fifo` (`GBT_CAPTURE_FIFO` overrides the path); raw s16le, mono,
+16 kHz PCM is written to it. Opening it for reading while the bridge is running starts a session:
+the bridge selects the card's `headset-head-unit-msbc` profile (`GBT_CAPTURE_PROFILE` overrides),
+finds the speaker's `bluez_input` source and runs
+`pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into the pipe. Closing the
+pipe ends the capture process and restores the `a2dp-sink` profile; the normal playback monitor
+keeps the stream on the speaker sink across the profile change and reconnect, so the speaker is
+never left unplayable. Read it on the hub with, for example,
+`cat ~/.config/goluboytooth/capture.fifo > room.raw` (one listener; the pipe is not broadcast).
+The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
+`bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be
+created), `capture_flowing` (true only while the capture process has been observed alive with a
+matching source; a just-started or failed process is never reported flowing), and `capture_error`
+(null when idle or healthy, otherwise `capture_target_failed`, `profile_switch_failed`,
+`no_capture_source`, or `capture_failed`). As with the rest of the file, a missing status file or
+one whose `written` timestamp is older than 30 seconds is UNKNOWN/RED for capture state too.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
@@ -247,7 +264,13 @@ the client pipeline pointing at `127.0.0.1 47990`.
    check `AutoEnable=true` in `/etc/bluetooth/main.conf`.
 6. Short link gap (row 4.1): while sending, switch the speaker off for a few seconds (less than
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
-7. Silent-stream experiment (row 3.1): does continuous silence stop the speaker's idle power-off?
+7. Capture (row 4.5): with the units and status `connected`, start `cat
+   ~/.config/goluboytooth/capture.fifo > /tmp/room.raw` and speak near the speaker; check that
+   `stream-status` shows a numeric `capture_device` and `capture_flowing` true, that playback
+   remains linked to the speaker sink after the profile switch, and that `room.raw` contains
+   non-silent speech (not just the ~0.5 s startup transient). Stop `cat`; the bridge logs the
+   profile restore and `stream-status` returns to the idle/null capture fields.
+8. Silent-stream experiment (row 3.1): does continuous silence stop the speaker's idle power-off?
   First make sure the capture writer is running: it is a root `btmon` unit that aborted on
   2026-12-17T07:16Z and was not restarted, and without it the experiment records nothing
   ([the report](baseline-report.md) has the details). Check it the same way the report does: the

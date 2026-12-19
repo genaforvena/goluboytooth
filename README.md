@@ -11,12 +11,15 @@ killed, reset or switched off, and the system comes back without a human.
 microphone. Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub
 with `netaudio send` while `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4
 verified; the Note3 is only its fallback). **Milestone 1** is the Bose as both Mishe's mouth and
-ears: selecting the card's `headset-head-unit*` profile exposes a PipeWire `bluez_input` source,
-but on this host its capture is a ~0.5 s transient then digital silence (both codecs, with and
-without playback) and the switch drops A2DP until the audio service relinks, so row 4.5 (`todo`)
-owns the capture path, a stable listener target and its status fields. **Milestone 2** is any
-Wi-Fi computer playing to the speaker without Bluetooth setup: row 4.1 already carries the UDP
-path and row 4.6 (`todo`) owns the Windows `netaudio.exe` sender.
+ears: row 4.5 (`landed`, awaiting breaker) adds the bridge-owned FIFO capture target
+`~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz), which selects `headset-head-unit-msbc`
+on open and restores `a2dp-sink` on close while playback relinks; `stream-status` publishes
+`capture_device`, `capture_target`, `capture_flowing` and `capture_error`. On this host the HFP
+source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
+silence (both codecs, with and without playback), and the switch drops A2DP until the audio
+service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker without Bluetooth
+setup: row 4.1 already carries the UDP path and row 4.6 (`todo`) owns the Windows `netaudio.exe`
+sender.
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
@@ -63,6 +66,11 @@ Working today, without the speaker:
   also cross-compiles for Windows (`zig build -Dtarget=x86_64-windows`), and
   [Deploying](docs/deploy.md#windows-computer) has the copy-and-send command; no Bluetooth setup
   is needed on that machine.
+- The bridge owns the speaker capture path: reading `~/.config/goluboytooth/capture.fifo`
+  streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
+  `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
+  playback keeps moving back to the speaker sink. `stream-status` carries `capture_device`,
+  `capture_target`, `capture_flowing` and `capture_error` (see [Deploying](docs/deploy.md)).
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its

@@ -9,6 +9,7 @@ const Fixture = struct {
     sleep_log: []const u8,
     volume: []const u8,
     stream: []const u8,
+    listener: []const u8,
     stray: []const u8,
 };
 
@@ -16,8 +17,24 @@ const fake_pactl =
     \\#!/bin/sh
     \\printf '%s\n' "$*" >> "$FAKE_LOG"
     \\case "$1" in
+    \\  set-card-profile)
+    \\    [ -n "${FAKE_PROFILE_FILE:-}" ] && printf '%s\n' "$3" > "$FAKE_PROFILE_FILE"
+    \\    ;;
     \\  list)
     \\    case "$2 $3" in
+    \\      "short cards")
+    \\        printf '70002 bluez_card.aa_bb_cc_dd_ee_ff module-bluez5-device.c\n'
+    \\        ;;
+    \\      "short sources")
+    \\        if [ "${FAKE_NO_SOURCE:-0}" != 1 ] && [ -n "${FAKE_PROFILE_FILE:-}" ] &&
+    \\          [ -f "$FAKE_PROFILE_FILE" ]; then
+    \\          case "$(cat "$FAKE_PROFILE_FILE")" in
+    \\            headset-head-unit*)
+    \\              printf '41 bluez_input.aa_bb_cc_dd_ee_ff.1 s16le 1ch 16000Hz RUNNING\n'
+    \\              ;;
+    \\          esac
+    \\        fi
+    \\        ;;
     \\      "short sinks")
     \\        if [ "${FAKE_LYING_SINK_ID:-0}" = 1 ]; then
     \\          printf 'abc bluez_output.aa_bb_cc_dd_ee_ff.1\n'
@@ -77,6 +94,19 @@ const fake_pw_play =
     \\# Simulate pw-play falling back to the default sink despite --target.
     \\printf '99 48\n' > "$FAKE_STATE"
     \\/bin/sleep "${FAKE_PLAY_SLEEP:-1}"
+;
+
+const fake_pw_record =
+    \\#!/bin/sh
+    \\printf 'pw-record %s\n' "$*" >> "$FAKE_LOG"
+    \\if [ "${FAKE_PW_RECORD_FAIL:-0}" = 1 ]; then
+    \\  echo "capture source failed" >&2
+    \\  exit 1
+    \\fi
+    \\while :; do
+    \\  printf 'ROOMSPEECH'
+    \\  /bin/sleep 0.02 </dev/null >/dev/null 2>&1
+    \\done
 ;
 
 const fake_netaudio =
@@ -151,6 +181,9 @@ const Options = struct {
     stop_after_ticks: ?u8 = null,
     lying_sink_id: bool = false,
     get_volume: ?[]const u8 = null,
+    listener: bool = false,
+    capture_fail: bool = false,
+    no_source: bool = false,
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -161,9 +194,10 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/pactl", .data = fake_pactl });
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/pw-play", .data = fake_pw_play });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/pw-record", .data = fake_pw_record });
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/netaudio", .data = fake_netaudio });
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/sleep", .data = fake_sleep });
-    for ([_][]const u8{ "bin/pactl", "bin/pw-play", "bin/netaudio", "bin/sleep" }) |name| {
+    for ([_][]const u8{ "bin/pactl", "bin/pw-play", "bin/pw-record", "bin/netaudio", "bin/sleep" }) |name| {
         try tmp.dir.setFilePermissions(io, name, .executable_file, .{});
     }
     // Placeholder address, not a real device.
@@ -183,6 +217,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     const volume_file = try std.fmt.allocPrint(arena, "{s}/volume", .{root});
     const volume_state = try std.fmt.allocPrint(arena, "{s}/sink-volume", .{root});
     const restart_count = try std.fmt.allocPrint(arena, "{s}/restart-count", .{root});
+    const capture_fifo = try std.fmt.allocPrint(arena, "{s}/capture.fifo", .{root});
+    const listener_out = try std.fmt.allocPrint(arena, "{s}/listener", .{root});
+    const profile_file = try std.fmt.allocPrint(arena, "{s}/profile", .{root});
     if (opts.volume_text) |text| {
         try tmp.dir.writeFile(io, .{ .sub_path = "volume", .data = text });
     }
@@ -202,6 +239,11 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("GBT_STREAM_STATUS", stream_status);
     try env.put("GBT_VOLUME_FILE", volume_file);
     try env.put("FAKE_VOLUME_FILE", volume_file);
+    try env.put("GBT_CAPTURE_FIFO", capture_fifo);
+    try env.put("FAKE_LISTENER_OUT", listener_out);
+    try env.put("FAKE_PROFILE_FILE", profile_file);
+    try env.put("FAKE_PW_RECORD_FAIL", if (opts.capture_fail) "1" else "0");
+    try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
     if (opts.restart_change) |text| {
         try env.put("FAKE_RESTART_VOLUME", text);
         try env.put("FAKE_RESTART_COUNT", restart_count);
@@ -216,7 +258,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_TICKS", ticks);
     try env.put("FAKE_TICK_FILE", tick_file);
     try env.put("FAKE_PROFILE_SWITCH", if (opts.profile_switch) "1" else "0");
-    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.listener) "5" else "1");
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
     if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
     if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);
@@ -246,11 +288,21 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             } } });
         }
     }
-    const result = try std.process.run(arena, io, .{
-        .argv = &.{ "/bin/sh", "packaging/gbt-audio.sh" },
-        .environ_map = &env,
-        .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
-    });
+    const result = if (opts.listener)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh",                                                                                                                                                                                      "-c",
+                "( while [ ! -p \"$GBT_CAPTURE_FIFO\" ]; do /bin/sleep 0.01; done; exec cat \"$GBT_CAPTURE_FIFO\" > \"$FAKE_LISTENER_OUT\" ) & r=$!; /bin/sh packaging/gbt-audio.sh; rc=$?; wait $r; exit $rc",
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        })
+    else
+        try std.process.run(arena, io, .{
+            .argv = &.{ "/bin/sh", "packaging/gbt-audio.sh" },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        });
     var stray: []const u8 = "";
     var dir = try tmp.dir.openDir(io, ".", .{ .iterate = true });
     defer dir.close(io);
@@ -265,6 +317,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .sleep_log = try tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)),
         .volume = tmp.dir.readFileAlloc(io, "sink-volume", arena, .limited(1 << 20)) catch "",
         .stream = tmp.dir.readFileAlloc(io, "stream-status", arena, .limited(1 << 20)) catch "",
+        .listener = tmp.dir.readFileAlloc(io, "listener", arena, .limited(1 << 20)) catch "",
         .stray = stray,
     };
 }
@@ -404,6 +457,10 @@ const StreamStatus = struct {
     flowing: bool,
     volume: ?u8 = null,
     @"error": ?[]const u8 = null,
+    capture_device: ?[]const u8 = null,
+    capture_target: ?[]const u8 = null,
+    capture_flowing: bool = false,
+    capture_error: ?[]const u8 = null,
 };
 
 fn parseStream(arena: std.mem.Allocator, text: []const u8) !StreamStatus {
@@ -520,4 +577,78 @@ test "stream status ignores an out-of-range volume readback" {
     try std.testing.expectEqual(@as(?u8, null), st.volume);
     try std.testing.expect(std.mem.find(u8, f.stream, "999") == null);
     try std.testing.expect(std.mem.find(u8, f.stream, "\"volume\":null") != null);
+}
+
+test "capture listener receives room audio and status publishes the capture target" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{ .listener = true, .link_word = "connected\n", .stop_after_ticks = 5 });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    try std.testing.expectEqualStrings("41", st.capture_device.?);
+    try std.testing.expect(std.mem.endsWith(u8, st.capture_target.?, "capture.fifo"));
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "pw-record --target=bluez_input.aa_bb_cc_dd_ee_ff.1 --rate 16000 --channels 1 --format s16 -") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
+    try std.testing.expectEqualStrings("", f.stray);
+}
+
+test "capture keeps flowing and playback relinks across sink loss and reconnect" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .listener = true,
+        .reconnect = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 7,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink lost; waiting for it to return") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "move-sink-input 99 3736") != null);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("41", st.capture_device.?);
+    try std.testing.expectEqualStrings("3736", st.speaker_sink.?);
+    try std.testing.expectEqualStrings("3736", st.stream_sink.?);
+    try std.testing.expect(st.linked);
+    try std.testing.expect(st.flowing);
+    try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
+}
+
+test "capture status reports a failed pipeline or missing source, never flowing" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const failed = try runBridge(arena, .{
+        .listener = true,
+        .capture_fail = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 4,
+    });
+    const sf = try parseStream(arena, failed.stream);
+    try std.testing.expectEqualStrings("41", sf.capture_device.?);
+    try std.testing.expect(!sf.capture_flowing);
+    try std.testing.expectEqualStrings("capture_failed", sf.capture_error.?);
+
+    const missing = try runBridge(arena, .{
+        .listener = true,
+        .no_source = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 4,
+    });
+    const sm = try parseStream(arena, missing.stream);
+    try std.testing.expectEqual(@as(?[]const u8, null), sm.capture_device);
+    try std.testing.expect(!sm.capture_flowing);
+    try std.testing.expectEqualStrings("no_capture_source", sm.capture_error.?);
+    try std.testing.expect(std.mem.endsWith(u8, sm.capture_target.?, "capture.fifo"));
 }
