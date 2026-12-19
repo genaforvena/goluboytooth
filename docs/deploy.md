@@ -107,21 +107,23 @@ wait "$pid" 2>/dev/null || true
 
 # With any other status the receiver must emit nothing at all (separate port: 47992 may still be
 # releasing from the killed process). The sender now also exits 1 with `netaudio: route not ready`
-# on stderr instead of streaming into a route that is not ready. The error file is checked too: a
-# receiver that died at start (e.g. `AddressInUse`) emits nothing either, so an empty output alone
-# proves nothing.
+# on stderr instead of streaming into a route that is not ready; capture that stderr and check
+# the exit code too. The error file is checked too: a receiver that died at start
+# (e.g. `AddressInUse`) emits nothing either, so an empty output alone proves nothing.
 printf 'not-connected\n' > "$tmp/status"
 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" 2> "$tmp/err" &
 pid=$!
 sleep 0.2
-head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47991
+head -c 3840 /dev/zero | tr '\0' 'A' | zig-out/bin/netaudio send 127.0.0.1 47991 2> "$tmp/sender-err"
+send_rc=$?
 sleep 0.2
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
-if [ ! -s "$tmp/none" ] && [ ! -s "$tmp/err" ]; then
-  echo "not-connected: emitted nothing"
+if [ ! -s "$tmp/none" ] && [ ! -s "$tmp/err" ] && [ "$send_rc" -eq 1 ] &&
+  [ "$(cat "$tmp/sender-err")" = "netaudio: route not ready (speaker link is not connected or its status is stale)" ]; then
+  echo "not-connected: emitted nothing; sender exited 1 with the documented route line"
 else
-  echo "not-connected: FAILED: $(wc -c < "$tmp/none") bytes of output; $tmp/err starts: $(head -n 1 "$tmp/err")"
+  echo "not-connected: FAILED: $(wc -c < "$tmp/none") bytes of output; $tmp/err starts: $(head -n 1 "$tmp/err"); sender rc=$send_rc stderr: $(cat "$tmp/sender-err")"
 fi
 rm -rf "$tmp"
 ```
@@ -154,10 +156,16 @@ Before reading stdin, `netaudio send` asks the hub whether its route is ready: i
 at most 5 seconds. The receiver answers `READY` only when its link-status file is fresh and
 `connected` (the same rule it uses before draining), and `NOT-READY` otherwise. A healthy route
 then streams and exits 0 at EOF. Failure exits 1 with one stderr line:
+- `netaudio: invalid or unresolvable HOST` when HOST is not a numeric IP address (names such as
+  `localhost` are not resolved).
+- `netaudio: cannot open a UDP socket` when the local sender socket cannot be created.
 - `netaudio: route not ready (speaker link is not connected or its status is stale)` when the
   receiver answers `NOT-READY`.
-- `netaudio: hub unreachable or route not ready (no reply within 5s)` when the hub is down or no
-  receiver answers within the bounded wait.
+- `netaudio: hub unreachable or route not ready (no reply within 5s)` when the hub is down, no
+  receiver answers within the bounded wait, or a send fails (no route, wrong address family,
+  broadcast denied). Send errors during the probe are retried until the 5-second bound; a send
+  that fails while streaming ends with the same line and exit 1.
+- `netaudio: input is not whole s16le stereo frames` when stdin is not a multiple of 4 bytes.
 
 The probe is a startup check; a link gap after audio starts is still buffered by the hub, so a
 short gap loses no audio and does not stop the sender.

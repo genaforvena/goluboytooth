@@ -774,27 +774,31 @@ pub const probe_retry_ms = 200;
 pub const ReadyState = enum { ready, not_ready, timeout };
 
 /// Ask the hub route whether it is ready to accept audio: send the probe, retry until `wait_ms`
-/// elapses, and return ready, not_ready, or timeout. Only the hub's exact reply counts.
+/// elapses, and return ready, not_ready, or timeout. Only the hub's exact reply counts. A send
+/// or receive error (no route, unsupported address family, broadcast denied) is treated like an
+/// unanswered probe and retried until the same bound, so the timeout line stays truthful.
 pub fn awaitReady(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, wait_ms: u32, retry_ms: u32) !ReadyState {
     const start_ns = Io.Clock.awake.now(io).nanoseconds;
     const deadline_ns = start_ns + @as(i96, wait_ms) * std.time.ns_per_ms;
     var reply_buf: [32]u8 = undefined;
     while (true) {
-        try socket.send(io, dest, probe_magic);
-        const sent_ns = Io.Clock.awake.now(io).nanoseconds;
-        const slice_end_ns = @min(deadline_ns, sent_ns + @as(i96, retry_ms) * std.time.ns_per_ms);
-        while (true) {
-            const now_ns = Io.Clock.awake.now(io).nanoseconds;
-            if (now_ns >= slice_end_ns) break;
-            const msg = socket.receiveTimeout(io, &reply_buf, .{ .deadline = .{ .raw = .fromNanoseconds(slice_end_ns), .clock = .awake } }) catch |err| switch (err) {
-                error.Timeout => break,
-                else => return err,
-            };
-            if (!msg.from.eql(dest)) continue;
-            if (std.mem.eql(u8, msg.data, probe_ready)) return .ready;
-            if (std.mem.eql(u8, msg.data, probe_not_ready)) return .not_ready;
+        const attempt_ns = Io.Clock.awake.now(io).nanoseconds;
+        const slice_end_ns = @min(deadline_ns, attempt_ns + @as(i96, retry_ms) * std.time.ns_per_ms);
+        if (socket.send(io, dest, probe_magic)) |_| {
+            while (true) {
+                const now_ns = Io.Clock.awake.now(io).nanoseconds;
+                if (now_ns >= slice_end_ns) break;
+                const msg = socket.receiveTimeout(io, &reply_buf, .{ .deadline = .{ .raw = .fromNanoseconds(slice_end_ns), .clock = .awake } }) catch break;
+                if (!msg.from.eql(dest)) continue;
+                if (std.mem.eql(u8, msg.data, probe_ready)) return .ready;
+                if (std.mem.eql(u8, msg.data, probe_not_ready)) return .not_ready;
+            }
+        } else |_| {}
+        const now_ns = Io.Clock.awake.now(io).nanoseconds;
+        if (now_ns >= deadline_ns) return .timeout;
+        if (now_ns < slice_end_ns) {
+            try io.sleep(.fromNanoseconds(slice_end_ns - now_ns), .awake);
         }
-        if (Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return .timeout;
     }
 }
 
@@ -1019,6 +1023,43 @@ pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAd
     }
 }
 
+/// Documented one-line stderr reasons for `netaudio send` failures. Each is listed in docs/deploy.md.
+pub const send_host_error = "netaudio: invalid or unresolvable HOST\n";
+pub const send_not_ready_error = "netaudio: route not ready (speaker link is not connected or its status is stale)\n";
+pub const send_unreachable_error = "netaudio: hub unreachable or route not ready (no reply within 5s)\n";
+pub const send_socket_error = "netaudio: cannot open a UDP socket\n";
+pub const send_input_error = "netaudio: input is not whole s16le stereo frames\n";
+
+fn failSend(stderr: *Io.Writer, line: []const u8) !u8 {
+    try stderr.writeAll(line);
+    try stderr.flush();
+    return 1;
+}
+
+/// The `netaudio send` command: resolve HOST, wait for the hub route, then stream stdin. Returns
+/// 0 on success; every failure writes one documented line to `stderr` and returns 1. The wait
+/// and retry interval are parameters so tests run the same path with a short bound.
+pub fn runSend(io: Io, host: []const u8, port: u16, in: *Io.Reader, stderr: *Io.Writer, wait_ms: u32, retry_ms: u32) !u8 {
+    const dest = Io.net.IpAddress.resolve(io, host, port) catch
+        return failSend(stderr, send_host_error);
+    const bind_addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.unspecified(0) };
+    const socket = bind_addr.bind(io, .{ .mode = .dgram }) catch
+        return failSend(stderr, send_socket_error);
+    defer socket.close(io);
+    const ready = awaitReady(io, &socket, &dest, wait_ms, retry_ms) catch
+        return failSend(stderr, send_unreachable_error);
+    switch (ready) {
+        .ready => {},
+        .not_ready => return failSend(stderr, send_not_ready_error),
+        .timeout => return failSend(stderr, send_unreachable_error),
+    }
+    sendStream(io, &socket, &dest, in) catch |err| switch (err) {
+        error.BadAudio => return failSend(stderr, send_input_error),
+        else => return failSend(stderr, send_unreachable_error),
+    };
+    return 0;
+}
+
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [512]u8 = undefined;
@@ -1057,26 +1098,11 @@ pub fn main(init: std.process.Init) !u8 {
             }
         else
             default_port;
-        const dest = try Io.net.IpAddress.resolve(init.io, args[2], port);
-        const bind_addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.unspecified(0) };
-        const socket = try bind_addr.bind(init.io, .{ .mode = .dgram });
-        defer socket.close(init.io);
-        const ready = try awaitReady(init.io, &socket, &dest, ready_wait_s * 1000, probe_retry_ms);
-        if (ready != .ready) {
-            var err_buf: [256]u8 = undefined;
-            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
-            switch (ready) {
-                .not_ready => try stderr.interface.writeAll("netaudio: route not ready (speaker link is not connected or its status is stale)\n"),
-                .timeout => try stderr.interface.print("netaudio: hub unreachable or route not ready (no reply within {d}s)\n", .{ready_wait_s}),
-                .ready => unreachable,
-            }
-            try stderr.interface.flush();
-            return 1;
-        }
         var read_buf: [8192]u8 = undefined;
         var reader = std.Io.File.stdin().reader(init.io, &read_buf);
-        try sendStream(init.io, &socket, &dest, &reader.interface);
-        return 0;
+        var err_buf: [256]u8 = undefined;
+        var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
+        return try runSend(init.io, args[2], port, &reader.interface, &stderr.interface, ready_wait_s * 1000, probe_retry_ms);
     }
     if (args.len == 5 and std.mem.eql(u8, args[1], "receive")) {
         const port: u16 = std.fmt.parseInt(u16, args[3], 10) catch {
@@ -2228,6 +2254,151 @@ test "sender readiness probe times out within its bound" {
     try std.testing.expectEqual(ReadyState.timeout, state);
     try std.testing.expect(elapsed >= 140 * std.time.ns_per_ms);
     try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
+}
+
+test "sender command streams on a healthy route and exits zero" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48007) };
+    var sink_buf: [64 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    defer bridge.deinit();
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const audio = [_]u8{ 0, 0, 0, 0 };
+    var reader: Io.Reader = .fixed(&audio);
+    var err_buf: [256]u8 = undefined;
+    var err: Io.Writer = .fixed(&err_buf);
+    const rc = try runSend(io, "127.0.0.1", 48007, &reader, &err, 500, 25);
+    try std.testing.expectEqual(@as(u8, 0), rc);
+    try std.testing.expectEqualStrings("", err.buffered());
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try std.testing.expect(bridge.have_audio);
+    try std.testing.expectEqual(@as(u32, 0), bridge.stats.ignored);
+}
+
+test "sender command reports an invalid host with one line" {
+    const io = std.testing.io;
+    var reader: Io.Reader = .fixed("");
+    var err_buf: [256]u8 = undefined;
+    var err: Io.Writer = .fixed(&err_buf);
+    const rc = try runSend(io, "localhost", 48008, &reader, &err, 150, 30);
+    try std.testing.expectEqual(@as(u8, 1), rc);
+    try std.testing.expectEqualStrings(send_host_error, err.buffered());
+}
+
+test "sender command reports a not-ready route with one line" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48008) };
+    var sink_buf: [64 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Down = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return false;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Down.speakerUp);
+    defer server.socket.close(io);
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    defer bridge.deinit();
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    var reader: Io.Reader = .fixed("");
+    var err_buf: [256]u8 = undefined;
+    var err: Io.Writer = .fixed(&err_buf);
+    const rc = try runSend(io, "127.0.0.1", 48008, &reader, &err, 500, 25);
+    try std.testing.expectEqual(@as(u8, 1), rc);
+    try std.testing.expectEqualStrings(send_not_ready_error, err.buffered());
+}
+
+test "sender command reports a send error as the timeout line within its bound" {
+    const io = std.testing.io;
+    for ([_][]const u8{ "255.255.255.255", "::1" }) |host| {
+        var reader: Io.Reader = .fixed("");
+        var err_buf: [256]u8 = undefined;
+        var err: Io.Writer = .fixed(&err_buf);
+        const start = Io.Clock.awake.now(io).nanoseconds;
+        const rc = try runSend(io, host, 48008, &reader, &err, 150, 30);
+        const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
+        try std.testing.expectEqual(@as(u8, 1), rc);
+        try std.testing.expectEqualStrings(send_unreachable_error, err.buffered());
+        try std.testing.expect(elapsed >= 140 * std.time.ns_per_ms);
+        try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
+    }
+}
+
+test "sender command reports a silent hub with the timeout line within its bound" {
+    const io = std.testing.io;
+    const silent_addr: Io.net.IpAddress = .{ .ip4 = .loopback(48009) };
+    const silent = try silent_addr.bind(io, .{ .mode = .dgram });
+    defer silent.close(io);
+
+    var reader: Io.Reader = .fixed("");
+    var err_buf: [256]u8 = undefined;
+    var err: Io.Writer = .fixed(&err_buf);
+    const start = Io.Clock.awake.now(io).nanoseconds;
+    const rc = try runSend(io, "127.0.0.1", 48009, &reader, &err, 150, 30);
+    const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
+    try std.testing.expectEqual(@as(u8, 1), rc);
+    try std.testing.expectEqualStrings(send_unreachable_error, err.buffered());
+    try std.testing.expect(elapsed >= 140 * std.time.ns_per_ms);
+    try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
+}
+
+test "sender command rejects input that is not whole stereo frames with one line" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48010) };
+    var sink_buf: [64 * 1024]u8 = undefined;
+    var sink: Io.Writer = .fixed(&sink_buf);
+    const Up = struct {
+        fn speakerUp(_: *anyopaque) bool {
+            return true;
+        }
+    };
+    var dummy: u8 = 0;
+    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    defer server.socket.close(io);
+    var storage: [64 * 1024]u8 = undefined;
+    var bridge: Bridge = .init(storage[0..]);
+    defer bridge.deinit();
+    const S = struct {
+        fn run(s: *UdpServer, b: *Bridge) !void {
+            try s.serve(b);
+        }
+    };
+    var served = try io.concurrent(S.run, .{ &server, &bridge });
+    defer served.cancel(io) catch {};
+
+    const audio = [_]u8{ 0, 0, 0 };
+    var reader: Io.Reader = .fixed(&audio);
+    var err_buf: [256]u8 = undefined;
+    var err: Io.Writer = .fixed(&err_buf);
+    const rc = try runSend(io, "127.0.0.1", 48010, &reader, &err, 500, 25);
+    try std.testing.expectEqual(@as(u8, 1), rc);
+    try std.testing.expectEqualStrings(send_input_error, err.buffered());
 }
 
 test "volume control: parse, default fallback, and atomic replace" {
