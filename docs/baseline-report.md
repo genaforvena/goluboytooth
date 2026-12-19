@@ -56,14 +56,15 @@ power-off"; a `0x13` drop during the stream answers "no", with its uptime as the
 A silent stereo stream began at 2026-12-17T04:39:32Z by sending zeros to the hub's audio receiver;
 the sender's `timeout` exited at 12:39:32Z (rc=124). That did not end the silence at the speaker:
 the receiver underruns with silence when the ring is empty, so `netaudio receive` kept writing
-silence to `pw-play`. Re-measured 2026-12-19 03:02Z (30 h 51 m after both started
+silence to `pw-play`. Re-measured 2026-12-19 08:23Z (over 10 s, `ps` shows both processes started
 2026-12-17 20:11:37Z), the two processes' byte counters still grow at the audio rate
-(`/proc/PID/io` `rchar`/`wchar`, ~5.8 KB/s from `netaudio` to `pw-play` over 3 s), with the audio
-unit active. The receiver had restarted once at 2026-12-17T20:11:35Z (journal: `Terminated`,
+(`/proc/PID/io`: `netaudio` `wchar` 1,923,840 B and `pw-play` `rchar` 1,923,752 B in 10 s, about
+192 KB/s, i.e. 48 kHz stereo s16), with the audio unit active. The receiver had restarted once at
+2026-12-17T20:11:35Z (journal: `Terminated`,
 `playback stopped; retrying` then `speaker sink found`), so the silence had a short break there;
 treat the stream as continuous apart from it. The user-space link-status, rewritten every pass,
 has read `connected` at every check so far: 12:39:32Z, 12:58Z, 21:07Z, 2026-12-18 14:09Z,
-22:49Z and 2026-12-19 03:00Z.
+22:49Z, 2026-12-19 03:00Z and 08:14Z.
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
 04:39:32Z–07:16:17Z of the stream (2 h 37 m), and `zig build drops` reports
