@@ -880,9 +880,11 @@ pub const LinkStatus = struct {
 /// Desired speaker volume, in percent, when the control file is missing or malformed.
 pub const default_volume: u8 = 60;
 
+const volume_whitespace = " \t\r\n\x0b\x0c";
+
 /// Parse a persisted volume: one integer from 0 to 100 with surrounding whitespace allowed.
 pub fn parseVolume(text: []const u8) ?u8 {
-    const s = std.mem.trim(u8, text, " \t\r\n");
+    const s = std.mem.trim(u8, text, volume_whitespace);
     if (s.len == 0 or s.len > 3) return null;
     if (s.len > 1 and s[0] == '0') return null;
     for (s) |c| if (c < '0' or c > '9') return null;
@@ -893,33 +895,65 @@ pub fn parseVolume(text: []const u8) ?u8 {
 
 /// The control file shared by the bridge and `netaudio volume`. GBT_VOLUME_FILE overrides it
 /// (tests); otherwise it is $XDG_CONFIG_HOME/goluboytooth/volume or ~/.config/goluboytooth/volume.
+/// Empty environment values are unset, matching the shell's `${VAR:-default}` expansion.
 pub fn volumePath(allocator: std.mem.Allocator, environ_map: *const std.process.Environ.Map) ![]const u8 {
-    if (environ_map.get("GBT_VOLUME_FILE")) |p| return allocator.dupe(u8, p);
-    if (environ_map.get("XDG_CONFIG_HOME")) |cfg| {
-        return std.fs.path.join(allocator, &.{ cfg, "goluboytooth", "volume" });
+    if (environ_map.get("GBT_VOLUME_FILE")) |p| {
+        if (p.len > 0) return allocator.dupe(u8, p);
     }
-    const home = environ_map.get("HOME") orelse ".";
+    if (environ_map.get("XDG_CONFIG_HOME")) |cfg| {
+        if (cfg.len > 0) return std.fs.path.join(allocator, &.{ cfg, "goluboytooth", "volume" });
+    }
+    const home = environ_map.get("HOME") orelse "";
+    if (home.len == 0) return allocator.dupe(u8, "/.config/goluboytooth/volume");
     return std.fs.path.join(allocator, &.{ home, ".config", "goluboytooth", "volume" });
 }
 
 /// Read the persisted desired volume; a missing, unreadable or malformed file yields the default.
+/// Streams the file so any amount of surrounding whitespace parses like the shell bridge does,
+/// while internal whitespace or other extra bytes make the whole file malformed.
 pub fn readVolume(io: Io, path: []const u8) u8 {
-    var buf: [32]u8 = undefined;
-    const text = std.Io.Dir.cwd().readFile(io, path, &buf) catch return default_volume;
-    return parseVolume(text) orelse default_volume;
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return default_volume;
+    defer file.close(io);
+    var read_buf: [64]u8 = undefined;
+    var reader = file.reader(io, &read_buf);
+    return parseVolumeReader(&reader.interface) orelse default_volume;
 }
 
-/// Atomically replace the persisted desired volume (write a sibling temp file, then rename).
+fn parseVolumeReader(in: *std.Io.Reader) ?u8 {
+    var value: u16 = 0;
+    var digits: u8 = 0;
+    var trailing = false;
+    var chunk: [64]u8 = undefined;
+    while (true) {
+        const n = in.readSliceShort(&chunk) catch return null;
+        if (n == 0) break;
+        for (chunk[0..n]) |c| {
+            if (std.mem.indexOfScalar(u8, volume_whitespace, c) != null) {
+                if (digits > 0) trailing = true;
+                continue;
+            }
+            if (c < '0' or c > '9') return null;
+            if (trailing or digits == 3) return null;
+            if (digits == 1 and value == 0) return null;
+            value = value * 10 + (c - '0');
+            digits += 1;
+            if (value > 100) return null;
+        }
+    }
+    if (digits == 0) return null;
+    return @intCast(value);
+}
+
+/// Atomically replace the persisted desired volume (write a unique sibling temp file, then
+/// rename it into place; a failed write or rename removes the temp file).
 pub fn writeVolume(io: Io, path: []const u8, volume: u8) !void {
     if (volume > 100) return error.InvalidVolume;
-    const cwd = std.Io.Dir.cwd();
-    if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
     var text_buf: [8]u8 = undefined;
     const text = try std.fmt.bufPrint(&text_buf, "{d}\n", .{volume});
-    const tmp_path = try std.fmt.allocPrint(std.heap.page_allocator, "{s}.tmp", .{path});
-    defer std.heap.page_allocator.free(tmp_path);
-    cwd.writeFile(io, .{ .sub_path = tmp_path, .data = text }) catch |err| return err;
-    cwd.rename(tmp_path, cwd, path, io) catch |err| return err;
+    var atomic = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true, .make_path = true });
+    defer atomic.deinit(io);
+    try atomic.file.writeStreamingAll(io, text);
+    try atomic.replace(io);
 }
 
 /// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams, each
@@ -2053,13 +2087,46 @@ test "breaker: multiple pre-playout zero regions each accept late datagrams" {
     }
 }
 
+fn writeVolumeMany(io: Io, path: []const u8, volume: u8, failed: *bool) void {
+    for (0..40) |_| {
+        writeVolume(io, path, volume) catch {
+            failed.* = true;
+            return;
+        };
+    }
+}
+
 test "volume control: parse, default fallback, and atomic replace" {
     const io = std.testing.io;
     try std.testing.expectEqual(@as(?u8, 0), parseVolume("0\n"));
     try std.testing.expectEqual(@as(?u8, 100), parseVolume(" 100 "));
     try std.testing.expectEqual(@as(?u8, 35), parseVolume("35\n"));
-    for ([_][]const u8{ "", "101", "-1", "1.5", "abc", "007", "1000" }) |bad| {
+    try std.testing.expectEqual(@as(?u8, 35), parseVolume("\x0b 35 \x0c\r\n"));
+    for ([_][]const u8{ "", "101", "-1", "1.5", "abc", "007", "1000", "3 5\n", "3\t5", "35x" }) |bad| {
         try std.testing.expectEqual(@as(?u8, null), parseVolume(bad));
+    }
+
+    // Empty env values mean unset, matching the shell bridge's `${VAR:-default}`.
+    {
+        var env = std.process.Environ.Map.init(std.testing.allocator);
+        defer env.deinit();
+        try env.put("HOME", "/home/tester");
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const a = arena_state.allocator();
+        try std.testing.expectEqualStrings("/home/tester/.config/goluboytooth/volume", try volumePath(a, &env));
+        try env.put("XDG_CONFIG_HOME", "");
+        try std.testing.expectEqualStrings("/home/tester/.config/goluboytooth/volume", try volumePath(a, &env));
+        try env.put("XDG_CONFIG_HOME", "/tmp/xdg");
+        try std.testing.expectEqualStrings("/tmp/xdg/goluboytooth/volume", try volumePath(a, &env));
+        try env.put("GBT_VOLUME_FILE", "");
+        try std.testing.expectEqualStrings("/tmp/xdg/goluboytooth/volume", try volumePath(a, &env));
+        try env.put("GBT_VOLUME_FILE", "/tmp/custom-volume");
+        try std.testing.expectEqualStrings("/tmp/custom-volume", try volumePath(a, &env));
+        try env.put("GBT_VOLUME_FILE", "");
+        try env.put("XDG_CONFIG_HOME", "");
+        try env.put("HOME", "");
+        try std.testing.expectEqualStrings("/.config/goluboytooth/volume", try volumePath(a, &env));
     }
 
     var tmp = std.testing.tmpDir(.{});
@@ -2070,8 +2137,18 @@ test "volume control: parse, default fallback, and atomic replace" {
 
     // Missing or malformed file reads as the sane speech default.
     try std.testing.expectEqual(default_volume, readVolume(io, root));
-    try tmp.dir.writeFile(io, .{ .sub_path = "config/volume", .data = "bogus\n" });
-    try std.testing.expectEqual(default_volume, readVolume(io, root));
+    for ([_][]const u8{ "bogus\n", "3 5\n", "007\n", "101\n" }) |bad| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "config/volume", .data = bad });
+        try std.testing.expectEqual(default_volume, readVolume(io, root));
+    }
+    // Surrounding whitespace of any length is allowed, like the shell bridge's trim.
+    var padded: [203]u8 = undefined;
+    @memset(padded[0..100], ' ');
+    padded[100] = '3';
+    padded[101] = '5';
+    @memset(padded[102..], ' ');
+    try tmp.dir.writeFile(io, .{ .sub_path = "config/volume", .data = &padded });
+    try std.testing.expectEqual(@as(u8, 35), readVolume(io, root));
 
     // A persisted value replaces the file atomically and is read back.
     try writeVolume(io, root, 25);
@@ -2079,4 +2156,45 @@ test "volume control: parse, default fallback, and atomic replace" {
     try writeVolume(io, root, 0);
     try std.testing.expectEqual(@as(u8, 0), readVolume(io, root));
     try std.testing.expectError(error.InvalidVolume, writeVolume(io, root, 101));
+
+    // Concurrent writers use distinct temp files; the last rename wins with a complete file.
+    {
+        var threads: [4]std.Thread = undefined;
+        var failed = [4]bool{ false, false, false, false };
+        for (&threads, 0..) |*thread, idx| {
+            thread.* = try std.Thread.spawn(.{}, writeVolumeMany, .{ io, root, @as(u8, @intCast(10 + idx)), &failed[idx] });
+        }
+        for (threads) |thread| thread.join();
+        for (failed) |bad| try std.testing.expect(!bad);
+        const final = readVolume(io, root);
+        try std.testing.expect(final >= 10 and final <= 13);
+    }
+
+    // No sibling temp file is left behind, including after a failed rename.
+    {
+        var dir = try tmp.dir.openDir(io, "config", .{ .iterate = true });
+        defer dir.close(io);
+        var it = dir.iterate();
+        var seen: usize = 0;
+        while (try it.next(io)) |entry| {
+            seen += 1;
+            try std.testing.expectEqualStrings("volume", entry.name);
+        }
+        try std.testing.expectEqual(@as(usize, 1), seen);
+    }
+    try tmp.dir.createDirPath(io, "blocked/volume");
+    const blocked = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/blocked/volume", .{tmp.sub_path});
+    defer std.testing.allocator.free(blocked);
+    try std.testing.expectError(error.IsDir, writeVolume(io, blocked, 40));
+    {
+        var dir = try tmp.dir.openDir(io, "blocked", .{ .iterate = true });
+        defer dir.close(io);
+        var it = dir.iterate();
+        var seen: usize = 0;
+        while (try it.next(io)) |entry| {
+            seen += 1;
+            try std.testing.expectEqualStrings("volume", entry.name);
+        }
+        try std.testing.expectEqual(@as(usize, 1), seen);
+    }
 }

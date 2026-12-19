@@ -45,7 +45,15 @@ speaker_sink() {
 # netaudio volume [0..100] reads and atomically replaces the same file.
 read_volume() {
   v=""
-  [ -r "$volfile" ] && v=$(tr -d '[:space:]' < "$volfile" 2>/dev/null)
+  [ -r "$volfile" ] && v=$(cat "$volfile" 2>/dev/null)
+  # Trim surrounding whitespace; internal whitespace makes the file malformed.
+  while :; do
+    case "$v" in
+      [[:space:]]*) v=${v#?} ;;
+      *[[:space:]]) v=${v%?} ;;
+      *) break ;;
+    esac
+  done
   case "$v" in
     0|[1-9]|[1-9][0-9]|100) ;;
     *) v=60 ;;

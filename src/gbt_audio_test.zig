@@ -247,7 +247,7 @@ test "configured volume is applied at start and logged" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, false, false, "0.2", "35\n", null);
+    const f = try runBridge(arena, false, false, "0.2", " \t35\r\n", null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 35%") != null);
     try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 35%") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "volume 100%") == null);
@@ -272,7 +272,7 @@ test "a malformed volume file falls back to the default speech volume" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    for ([_][]const u8{ "abc\n", "101\n", "-1\n", "\n", "007\n" }) |bad| {
+    for ([_][]const u8{ "abc\n", "101\n", "-1\n", "\n", "007\n", "3 5\n", "3\t5\n", "3\n5\n" }) |bad| {
         const f = try runBridge(arena, false, false, "0.2", bad, null);
         try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 60%") != null);
         try std.testing.expectEqualStrings("60\n", f.volume);
