@@ -7,20 +7,31 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the first half works, the rest waits for hardware. A Bose SoundLink Revolve is paired
-with a Linux box that keeps it connected; its 24-hour link baseline is recorded (see
-[the report](docs/baseline-report.md)). No recording has been made since 2026-12-17 07:16Z, so
-the link's history after that is mostly UNKNOWN: `bluetoothctl info` shows whether it is connected
-right now, but not how long it has been up. The connect loop's journal is the one exception: it
-printed `UNKNOWN (unreachable)` at 2026-12-18 21:11Z and `connected` again at 21:14Z (3 minutes),
-again `UNKNOWN (unreachable)` at 2026-12-19 09:33Z with `connected` 16 s later, and again
-`UNKNOWN (unreachable)` at 2026-12-19 21:36Z with `connected` at 21:41Z (4 m 38 s; the loop was
-restarted at 21:37Z while the speaker was away, and the audio service logged the speaker sink
-lost at 21:36:31Z and the stream linked to it again at 21:41:12Z). The loop restored after each
-of the three gaps. Checked 2026-12-19 23:17Z: the connect loop process is alive and rewrites its
-status every pass (`~/.config/goluboytooth/link-status` modified seconds earlier, `connected`),
-and `stream-status` reports `linked` and `flowing` on the speaker sink. That is live evidence the
-link is up now; the capture gap still hides its history.
+**State:** the Bose is connected and is Mishe's voice in the house; the ears are still the fallback
+microphone. Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub
+with `netaudio send` while `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4
+verified; the Note3 is only its fallback). **Milestone 1** is the Bose as both Mishe's mouth and
+ears: selecting the card's `headset-head-unit*` profile exposes a PipeWire `bluez_input` source,
+but on this host its capture is a ~0.5 s transient then digital silence (both codecs, with and
+without playback) and the switch drops A2DP until the audio service relinks, so row 4.5 (`todo`)
+owns the capture path, a stable listener target and its status fields. **Milestone 2** is any
+Wi-Fi computer playing to the speaker without Bluetooth setup: row 4.1 already carries the UDP
+path and row 4.6 (`todo`) owns the Windows `netaudio.exe` sender.
+
+The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
+been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
+`bluetoothctl info` shows whether it is connected right now, but not how long it has been up. The
+connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` at 2026-12-18
+21:11Z and `connected` again at 21:14Z (3 minutes), again `UNKNOWN (unreachable)` at 2026-12-19
+09:33Z with `connected` 16 s later, and again `UNKNOWN (unreachable)` at 2026-12-19 21:36Z with
+`connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
+the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
+21:41:12Z). The loop restored after each of the three gaps. Checked 2026-12-19 23:38Z: the connect
+loop process was alive and rewriting its status (`~/.config/goluboytooth/link-status` said
+`connected`), `stream-status` reported `linked` and `flowing` on the speaker sink at volume 40,
+and the hub's default sink was unchanged. A bounded HFP profile probe at 23:35Z confirmed the
+silent capture source and that `gbt-audio` relinks the stream back to the speaker sink after
+returning to `a2dp-sink`; the capture gap still hides the link's earlier history.
 
 Working today, without the speaker:
 
@@ -48,7 +59,10 @@ Working today, without the speaker:
   `netaudio volume` reads it and `netaudio volume 35` sets it without a restart. Before reading
   audio, `netaudio send` asks the hub whether the route is ready (at most 5 seconds) and exits 1
   with one documented stderr line when the host, hub, route or input is bad; the five lines are
-  listed in [Deploying](docs/deploy.md). The datagram format is in `src/netaudio.zig`.
+  listed in [Deploying](docs/deploy.md). The datagram format is in `src/netaudio.zig`. The sender
+  also cross-compiles for Windows (`zig build -Dtarget=x86_64-windows`), and
+  [Deploying](docs/deploy.md#windows-computer) has the copy-and-send command; no Bluetooth setup
+  is needed on that machine.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its

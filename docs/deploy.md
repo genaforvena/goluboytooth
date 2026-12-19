@@ -194,6 +194,37 @@ pw-cat --record --rate 48000 --channels 2 --format s16 \
 
 An idle sink produces no monitor data, so a silent desktop records 0 bytes until something plays.
 
+### Windows computer
+
+Build the sender on the hub (no Windows toolchain is needed):
+
+```sh
+zig build -j2 -Doptimize=ReleaseSafe -Dtarget=x86_64-windows --prefix zig-out/windows
+```
+
+The file is `zig-out/windows/bin/netaudio.exe` (PE32+ x86-64, Zig standard library only; verified
+on the hub 2026-12-19, about 27 s). Copy it to the Windows box. That machine never pairs with the
+speaker and needs no Bluetooth setup; it sends raw s16le, 48000 Hz, stereo UDP to the hub's
+numeric LAN address on port 47990.
+
+From a `cmd.exe` window (not Windows PowerShell 5.1, whose native pipeline can corrupt binary
+data), play a file or capture through it:
+
+```bat
+ffmpeg -i song.mp3 -f s16le -ar 48000 -ac 2 - | netaudio.exe send HUB_IP 47990
+```
+
+For a microphone, name the DirectShow input device (for example `audio="Microphone"`); for
+system audio use a loopback source that exposes itself as an input, such as Stereo Mix or a
+virtual cable:
+
+```bat
+ffmpeg -f dshow -i audio="Microphone" -f s16le -ar 48000 -ac 2 - | netaudio.exe send HUB_IP 47990
+```
+
+The 5-second readiness probe and the five one-line stderr failures are the same as above. The
+cross-build is exercised here; playing from a real Windows machine is still unrecorded (row 4.6).
+
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.
 

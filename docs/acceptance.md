@@ -3,6 +3,10 @@
 Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker only), `owner`
 (needs a person or hardware a mind does not have).
 
+Milestones: **M1** is the Bose as Mishe's mouth and ears through gbt (the mouth path is rows
+4.1–4.4, live for the `speaker` role; ears are row 4.5). **M2** is any Wi-Fi computer, including
+Windows, playing to the speaker without Bluetooth setup (rows 4.1 and 4.6).
+
 | ID | Behaviour | Status |
 |---|---|---|
 | 0.1 | `tools/leakcheck.sh` rejects a device address, a capture file and a link key, and accepts ordinary code; it runs in the pre-commit hook and CI | verified |
@@ -22,6 +26,8 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 4.2 | Desired speaker volume is persisted in `~/.config/goluboytooth/volume` (default 60%, never reset to 100%), applied at stream start and reconnect, readable/changed live with `netaudio volume [0..100]` without restarting the bridge, and the logged applied value matches the sink | verified |
 | 4.3 | The audio bridge publishes an atomically replaced machine-readable stream status file (write time, link word, speaker sink, actual stream sink / whether linked to the speaker sink, flowing or not draining, volume, last send/route error) that never claims a healthy route while the stream is on another sink; a stale timestamp lets a consumer mark it UNKNOWN; `link-status` stays for compatibility | verified |
 | 4.4 | `netaudio send` exits non-zero with one documented reason line on stderr when the hub or route is down or not ready (or the hub publishes the last stream error in the stream status), with a bounded documented wait; healthy route exits zero | verified |
+| 4.5 | The Bose is Mishe's ears through gbt: the bridge owns a documented capture path/target that carries usable room speech without leaving the speaker unplayable, publishes the capture device/target and whether it is flowing or failed in its status (missing or stale reads UNKNOWN/RED), and fake capture/playback harness tests show audio reaching the listener and speaker playback intact across sink loss and reconnect | todo |
+| 4.6 | A Windows computer (like any other Wi-Fi computer) plays to the speaker without Bluetooth setup: `netaudio.exe` cross-builds from this repo with Zig and the documented Windows command streams to the hub; an actual Windows playback is recorded (real Windows PC exercise: owner) | todo |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |

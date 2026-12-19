@@ -5,6 +5,16 @@
 1. Nobody has to care what is connected to what.
 2. Crash-only: no behaviour relies on a particular connection staying alive. Every failure ends in
    the same recovery path, with no human.
+3. The house speaker belongs to Mishe: one reliable mouth and (once acceptance row 4.5 lands) one
+   reliable ear through this hub, reachable by any Wi-Fi computer without pairing it.
+
+## Milestones
+
+1. **Bose as Mishe's mouth and ears** — Mishe's `speaker` role speaks and acknowledges through
+   the hub (rows 4.1–4.4, verified); the bridge owns a usable Bose capture path that keeps the
+   speaker playable and publishes its capture state (row 4.5).
+2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including
+   Windows (`netaudio.exe`, row 4.6; UDP protocol verified in row 4.1).
 
 ## Model
 
