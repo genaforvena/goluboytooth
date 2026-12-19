@@ -47,6 +47,20 @@ a malformed, non-positive or below-0.1-second value falls back to one second):
 if the speaker sink disappears (profile switch, reconnect) it logs
 `audio: speaker sink lost; waiting for it to return`, then moves the stream back when the sink
 returns, or restarts the pipeline if the move fails or the sink-input vanishes.
+The bridge also publishes `~/.config/goluboytooth/stream-status` (`GBT_STREAM_STATUS` overrides
+the path) as one JSON object, atomically replaced by writing a sibling temp file and renaming it
+into place on every verify pass and whenever an attempt fails or the speaker sink is missing.
+Fields: `written` (unix seconds; a missing/unreadable file or one older than 30 seconds is
+UNKNOWN), `link` and `link_fresh` (the word from `link-status`: `connected`, `not-connected` or
+`unknown`, and whether that file was modified within 30 seconds), `speaker_sink` (speaker sink
+id or null), `stream_sink` (the sink id actually carrying the stream, or null), `linked` (true
+only when a stream exists on the speaker sink), `flowing` (true only when `linked` and the link
+is fresh `connected`; false means the stream is not draining), `volume` (observed sink
+percentage or null), and `error` (the last route/send error code: `no_speaker_sink`,
+`move_failed`, `move_back_failed`, `stream_missing`, `stream_vanished`, `pipeline_stopped` or
+`pipeline_error`, cleared to null once the stream is linked and healthy; it never reports
+`linked` or `flowing` while the stream is on another sink). The old `link-status` file stays
+unchanged for compatibility and is still passed to `netaudio receive`.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`

@@ -21,6 +21,20 @@ case "$verify" in
     case "$verify" in *[1-9]*) ;; *) verify=1 ;; esac ;;
 esac
 devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
+streamfile="${GBT_STREAM_STATUS:-$HOME/.config/goluboytooth/stream-status}"
+stream_tmp="${streamfile}.tmp.$$"
+errfile="${TMPDIR:-/tmp}/gbt-audio-err.$$"
+mkdir -p "$(dirname "$streamfile")" 2>/dev/null || true
+cleanup() { rm -f "$stream_tmp" "$errfile"; }
+trap cleanup EXIT
+trap 'cleanup; exit 0' INT TERM
+# The last state read by the monitor loop, rendered by publish_status.
+link_word="unknown"
+link_fresh=0
+st_sink_id=""
+st_stream_sink=""
+st_volume=""
+st_error=""
 # The bonded speaker's address, normalized to lowercase hex without separators, so only its
 # bluez_output sink is used. Never printed: device addresses stay out of logs.
 want=$(tr -d '\n' < "$devices" 2>/dev/null |
@@ -73,18 +87,94 @@ input_sink() {
     awk -v id="$1" '$1 == id { print $2; exit }'
 }
 
+# The link word from the connect loop's file and whether that file is fresh (<= 30 s), the
+# same freshness rule the UDP receiver applies before draining.
+read_link() {
+  link_word="unknown"
+  link_fresh=0
+  [ -r "$status" ] || return 0
+  lw=$(tr -d ' \t\r\n' < "$status" 2>/dev/null) || return 0
+  case "$lw" in connected|not-connected) link_word=$lw ;; *) return 0 ;; esac
+  lm=$(stat -c %Y "$status" 2>/dev/null) || return 0
+  ln=$(date +%s)
+  age=$((ln - lm))
+  if [ "$age" -ge 0 ] && [ "$age" -le 30 ]; then link_fresh=1; fi
+}
+
+id_json() {
+  case "$1" in
+    ''|*[!0-9]*) printf 'null' ;;
+    *) printf '"%s"' "$1" ;;
+  esac
+}
+
+vol_json() {
+  case "$1" in
+    ''|*[!0-9]*) printf 'null' ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# Atomically replace the machine-readable stream status file: render a sibling temp file and
+# rename it into place. `written` is unix time; a consumer treats a status older than 30 s as
+# UNKNOWN. `linked` and `flowing` are derived from the observed stream sink and speaker sink,
+# so the file can never claim a healthy route while the stream is on another sink.
+publish_status() {
+  read_link
+  linked=0
+  if [ -n "$st_sink_id" ] && [ -n "$st_stream_sink" ] &&
+    [ "$st_sink_id" = "$st_stream_sink" ]; then
+    linked=1
+  fi
+  flowing=0
+  if [ "$linked" = 1 ] && [ "$link_fresh" = 1 ] && [ "$link_word" = connected ]; then
+    flowing=1
+  fi
+  if [ "$linked" = 1 ]; then lw=true; else lw=false; fi
+  if [ "$flowing" = 1 ]; then fw=true; else fw=false; fi
+  lf=false
+  [ "$link_fresh" = 1 ] && lf=true
+  {
+    printf '{"written":%s,"link":"%s","link_fresh":%s,"speaker_sink":' \
+      "$(date +%s)" "$link_word" "$lf"
+    id_json "$st_sink_id"
+    printf ',"stream_sink":'
+    id_json "$st_stream_sink"
+    printf ',"linked":%s,"flowing":%s,"volume":' "$lw" "$fw"
+    vol_json "$st_volume"
+    printf ',"error":'
+    case "$st_error" in
+      '') printf 'null' ;;
+      *) printf '"%s"' "$st_error" ;;
+    esac
+    printf '}\n'
+  } > "$stream_tmp" 2>/dev/null || { rm -f "$stream_tmp" 2>/dev/null; return 0; }
+  mv -f "$stream_tmp" "$streamfile" 2>/dev/null || rm -f "$stream_tmp" 2>/dev/null
+  return 0
+}
+
+# Record the observed front-left volume (e.g. 35% -> 35); anything else is UNKNOWN.
+note_volume() {
+  st_volume=""
+  case "$1" in
+    *[0-9]%) st_volume=${1%\%} ;;
+  esac
+}
+
 # Bring the current speaker sink to the persisted desired volume. Read back after setting:
 # record it as applied only when the sink matches, so a failed set or a fresh reconnect is
 # retried on the next verify pass instead of being silently accepted.
 sync_volume() {
   wantvol=$(read_volume)
   vol=$(sink_volume "$sink")
+  note_volume "$vol"
   if [ "$sink_id" = "$applied_sink_id" ] && [ "$vol" = "${wantvol}%" ] &&
     [ "$applied_volume" = "$wantvol" ]; then
     return 0
   fi
   pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
   vol=$(sink_volume "$sink")
+  note_volume "$vol"
   echo "audio: volume changed; volume ${vol:-UNKNOWN}"
   if [ "$vol" = "${wantvol}%" ]; then
     applied_sink_id=$sink_id
@@ -113,13 +203,19 @@ while :; do
       sink=${line#* }
     fi
   fi
+  st_sink_id="$sink_id"
+  st_stream_sink=""
+  st_volume=""
   if [ -z "$sink" ]; then
+    st_error="no_speaker_sink"
+    publish_status
     sleep 2
     continue
   fi
   wantvol=$(read_volume)
   pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
   vol=$(sink_volume "$sink")
+  note_volume "$vol"
   echo "audio: speaker sink found; volume ${vol:-UNKNOWN}"
   applied_sink_id=""
   applied_volume=""
@@ -128,8 +224,9 @@ while :; do
     applied_volume=$wantvol
   fi
   before=$(pactl list short sink-inputs 2>/dev/null | awk '{printf "%s ", $1}')
-  "$bin" receive 0.0.0.0 "$port" "$status" |
-    pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>/dev/null &
+  : > "$errfile" 2>/dev/null || true
+  "$bin" receive 0.0.0.0 "$port" "$status" 2>"$errfile" |
+    pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>>"$errfile" &
   play_pid=$!
   input=""
   tries=0
@@ -152,15 +249,20 @@ while :; do
       pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
       on=$(input_sink "$input")
     fi
+    st_stream_sink="$on"
     if [ "$on" = "$sink_id" ]; then
       echo "audio: stream linked to the speaker sink"
       linked=1
+      st_error=""
     else
       echo "audio: stream not on the speaker sink; restarting"
+      if [ -z "$on" ]; then st_error="stream_vanished"; else st_error="move_failed"; fi
     fi
   else
     echo "audio: stream did not appear; restarting"
+    st_error="stream_missing"
   fi
+  publish_status
   if [ "$linked" = 1 ]; then
     state=linked
     while kill -0 "$play_pid" 2>/dev/null; do
@@ -174,9 +276,13 @@ while :; do
         sink_id=""
         sink=""
       fi
+      st_sink_id="$sink_id"
       on=$(input_sink "$input")
+      st_stream_sink="$on"
       if [ -z "$on" ]; then
         echo "audio: stream sink-input vanished; restarting"
+        st_error="stream_vanished"
+        publish_status
         break
       fi
       if [ -z "$sink" ]; then
@@ -186,31 +292,49 @@ while :; do
         fi
         applied_sink_id=""
         applied_volume=""
+        st_volume=""
+        st_error="no_speaker_sink"
+        publish_status
         continue
       fi
       if [ "$on" = "$sink_id" ]; then
         sync_volume
+        st_error=""
         if [ "$state" != linked ]; then
           echo "audio: stream linked to the speaker sink"
           state=linked
         fi
+        publish_status
         continue
       fi
       echo "audio: stream left the speaker sink; moving it back"
       pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
       on=$(input_sink "$input")
+      st_stream_sink="$on"
       if [ "$on" = "$sink_id" ]; then
         sync_volume
+        st_error=""
         echo "audio: stream linked to the speaker sink"
         state=linked
       else
         echo "audio: stream not on the speaker sink; restarting"
-        break
+        if [ -z "$on" ]; then st_error="stream_vanished"; else st_error="move_back_failed"; fi
       fi
+      publish_status
+      [ "$state" = linked ] || break
     done
   fi
   kill "$play_pid" 2>/dev/null || true
   wait "$play_pid" 2>/dev/null || true
+  # The pipeline is gone; the sink-input with it. Never leave the last status claiming a
+  # stream that is no longer running.
+  if [ "$linked" = 1 ] && [ -z "$st_error" ]; then
+    if [ -s "$errfile" ]; then st_error="pipeline_error"; else st_error="pipeline_stopped"; fi
+  fi
+  st_stream_sink=""
+  st_volume=""
+  publish_status
+  rm -f "$errfile" 2>/dev/null || true
   echo "audio: playback stopped; retrying"
   sleep 2
 done
