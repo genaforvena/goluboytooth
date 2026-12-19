@@ -14,11 +14,14 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 | 2.3 | Radio powered off and on: connected again within 60 seconds, unaided | verified |
 | 2.4 | An unreachable speaker causes bounded, backed-off retries and a visible UNKNOWN, never a tight loop or a false "connected" | verified |
 | 2.5 | Connecting the speaker never changes the box's default audio output | verified |
-| 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer | owner |
-| 2.7 | The hub rebooted: the same | owner |
-| 2.8 | Restart of `bluetoothd`: the same | owner |
+| 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer; resolver for hardware exercise: operator (speaker power-cycle needs the physical device) | owner |
+| 2.7 | The hub rebooted: the same; resolver: operator (rebooting the hub needs a person) | owner |
+| 2.8 | Restart of `bluetoothd`: the same; resolver: operator (needs sudo/hardware access) | owner |
 | 3.1 | Experiment: does a silent stream stop the speaker's idle power-off? Recorded answer with the capture's evidence (capture stopped at 2026-12-17 07:16Z; the sent stream played to the hub's default S/PDIF sink, not the speaker, until the bridge restarted at 2026-12-19 11:29Z and commit 1deacfb verified the speaker link at 11:44:40Z; the 21:11Z/09:33Z link gaps and brief 09:38Z disconnect happened with no stream at the speaker, reason codes unknown; needs root capture restored and a fresh silent run at the speaker; see [baseline-report](baseline-report.md#silent-stream-experiment-row-31)) | owner |
 | 4.1 | Another computer plays to the speaker over the network without knowing it is Bluetooth; a link gap shorter than the buffer loses no audio | verified |
+| 4.2 | Desired speaker volume is persisted in `~/.config/goluboytooth/volume` (default 60%, never reset to 100%), applied at stream start and reconnect, readable/changed live with `netaudio volume [0..100]` without restarting the bridge, and the logged applied value matches the sink | landed |
+| 4.3 | The audio bridge publishes an atomically replaced machine-readable stream status file (write time, link word, speaker sink, actual stream sink / whether linked to the speaker sink, flowing or not draining, volume, last send/route error) that never claims a healthy route while the stream is on another sink; a stale timestamp lets a consumer mark it UNKNOWN; `link-status` stays for compatibility | todo |
+| 4.4 | `netaudio send` exits non-zero with one documented reason line on stderr when the hub or route is down or not ready (or the hub publishes the last stream error in the stream status), with a bounded documented wait; healthy route exits zero | todo |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |
@@ -39,5 +42,6 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 2.4 | `a speaker that never answers is tried at most once per pause`; `a refused connect is unreachable`; `a connect that is never answered is given up` |
 | 2.5 | `connecting sends only BlueZ calls` |
 | 4.1 | `a link gap shorter than the buffer loses no audio`; `real UDP loopback: datagrams arrive, gap holds audio, output resumes in order` |
+| 4.2 | `configured volume is applied at start and logged`; `a changed volume survives a forced pipeline restart`; `a malformed volume file falls back to the default speech volume`; `volume control: parse, default fallback, and atomic replace` |
 | 5.1 | 18 tests in `src/btsnoop.zig` carry a comment naming `Breaker`, `Builder`, `Novice` or a date, and 12 tests are named `breaker: …` (11 in `src/netaudio.zig`, one `breaker fuzz: …` in `src/btsnoop.zig`); the filter `breaker` prints `All 13 tests passed` because it also matches the root test. With no radio, so `zig build test` |
 

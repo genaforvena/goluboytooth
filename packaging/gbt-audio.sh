@@ -5,6 +5,7 @@ set -u
 status="${GBT_LINK_STATUS:-$HOME/.config/goluboytooth/link-status}"
 port="${GBT_PORT:-47990}"
 bin="${GBT_NETAUDIO:-$HOME/.local/bin/netaudio}"
+volfile="${GBT_VOLUME_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/goluboytooth/volume}"
 verify="${GBT_VERIFY_INTERVAL:-1}"
 # A malformed, non-positive or sub-0.1 interval makes sleep return at once (or nearly
 # at once), which turns the monitor loop into a fork loop; use one second instead.
@@ -40,6 +41,18 @@ speaker_sink() {
     done
 }
 
+# Desired volume in percent from the persisted control file; 60 when missing or malformed.
+# netaudio volume [0..100] reads and atomically replaces the same file.
+read_volume() {
+  v=""
+  [ -r "$volfile" ] && v=$(tr -d '[:space:]' < "$volfile" 2>/dev/null)
+  case "$v" in
+    0|[1-9]|[1-9][0-9]|100) ;;
+    *) v=60 ;;
+  esac
+  printf '%s\n' "$v"
+}
+
 # Print the sink id currently carrying the given sink-input, or nothing when it is gone.
 input_sink() {
   pactl list short sink-inputs 2>/dev/null |
@@ -66,10 +79,12 @@ while :; do
     sleep 2
     continue
   fi
-  pactl set-sink-volume "$sink" 100% 2>/dev/null || true
+  wantvol=$(read_volume)
+  pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
   vol=$(pactl get-sink-volume "$sink" 2>/dev/null |
     sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p')
   echo "audio: speaker sink found; volume ${vol:-UNKNOWN}"
+  applied_volume=$wantvol
   before=$(pactl list short sink-inputs 2>/dev/null | awk '{printf "%s ", $1}')
   "$bin" receive 0.0.0.0 "$port" "$status" |
     pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>/dev/null &
@@ -130,6 +145,14 @@ while :; do
         continue
       fi
       if [ "$on" = "$sink_id" ]; then
+        wantvol=$(read_volume)
+        if [ "$wantvol" != "$applied_volume" ]; then
+          pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
+          vol=$(pactl get-sink-volume "$sink" 2>/dev/null |
+            sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p')
+          echo "audio: volume changed; volume ${vol:-UNKNOWN}"
+          applied_volume=$wantvol
+        fi
         if [ "$state" != linked ]; then
           echo "audio: stream linked to the speaker sink"
           state=linked

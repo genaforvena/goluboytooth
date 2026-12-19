@@ -30,8 +30,12 @@ plays only to the BlueZ speaker sink matching the configured speaker's address; 
 is not `connected` (or is older than 30 seconds, so a dead connect loop fails closed), received
 audio waits in the 5-second ring buffer. Both units have `Restart=always`, so killing either
 process is harmless.
-On every stream start the audio bridge sets the speaker sink volume to 100% and logs the level
-it reads (`audio: speaker sink found; volume ...`). Because `pw-play` silently falls back to the
+The desired volume lives in `~/.config/goluboytooth/volume` (one integer 0..100; default 60
+when missing or malformed). `netaudio volume` prints the current setting and
+`netaudio volume 35` atomically replaces it without restarting the bridge; the next stream start
+or reconnect applies it, and a change while linked is applied on the next verify pass. The
+bridge logs the level it reads (`audio: speaker sink found; volume 60%`); it never resets the
+sink to 100%. Because `pw-play` silently falls back to the
 default sink when `--target` does not resolve at startup, the bridge checks each new sink-input,
 moves it to the speaker sink if it landed elsewhere, and restarts the pipeline if it cannot;
 its journal shows `audio: stream linked to the speaker sink` when the stream is on the speaker.

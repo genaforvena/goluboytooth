@@ -41,7 +41,9 @@ Working today, without the speaker:
   hub's audio service holds 5 seconds of audio in a ring buffer, so a link gap shorter than that
   loses no audio. It also plays only to the speaker: each stream is checked against the speaker
   sink once per second and moved back if it landed elsewhere, and a stream that cannot be moved is
-  restarted. The datagram format is in `src/netaudio.zig`.
+  restarted. The desired volume is persisted in `~/.config/goluboytooth/volume` (default 60%);
+  `netaudio volume` reads it and `netaudio volume 35` sets it without a restart. The datagram
+  format is in `src/netaudio.zig`.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its

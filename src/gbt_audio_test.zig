@@ -7,6 +7,7 @@ const Fixture = struct {
     log: []const u8,
     state: []const u8,
     sleep_log: []const u8,
+    volume: []const u8,
 };
 
 const fake_pactl =
@@ -40,9 +41,13 @@ const fake_pactl =
     \\        ;;
     \\    esac
     \\    ;;
-    \\  set-sink-volume) ;;
+    \\  set-sink-volume)
+    \\    printf '%s\n' "${3%\%}" > "$FAKE_VOLUME"
+    \\    ;;
     \\  get-sink-volume)
-    \\    printf 'Volume: front-left: 65536 / 100%% / 0.00 dB\n'
+    \\    v=100
+    \\    [ -f "$FAKE_VOLUME" ] && v=$(cat "$FAKE_VOLUME")
+    \\    printf 'Volume: front-left: 65536 / %s%% / 0.00 dB\n' "$v"
     \\    ;;
     \\  move-sink-input)
     \\    if [ "${FAKE_FAIL_MOVE:-0}" != 1 ]; then
@@ -75,6 +80,17 @@ const fake_sleep =
     \\# The bridge's post-playback retry sleep ends this fake run by stopping the bridge.
     \\# A one-second monitor sleep also ends it: the invalid-interval tests expect sleep 1.
     \\if [ "$1" = "2" ] || [ "$1" = "1" ]; then
+    \\  if [ -n "${FAKE_RESTART_VOLUME:-}" ]; then
+    \\    n=0
+    \\    [ -f "$FAKE_RESTART_COUNT" ] && n=$(cat "$FAKE_RESTART_COUNT")
+    \\    n=$((n + 1))
+    \\    printf '%s\n' "$n" > "$FAKE_RESTART_COUNT"
+    \\    if [ "$n" -eq 1 ]; then
+    \\      printf '%s\n' "$FAKE_RESTART_VOLUME" > "$FAKE_VOLUME_FILE"
+    \\      /bin/sleep 0.05
+    \\      exit 0
+    \\    fi
+    \\  fi
     \\  kill -TERM "$PPID" 2>/dev/null
     \\  exit 0
     \\fi
@@ -86,7 +102,14 @@ const fake_sleep =
     \\exit 0
 ;
 
-fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool, verify_interval: []const u8) !Fixture {
+fn runBridge(
+    arena: std.mem.Allocator,
+    fail_move: bool,
+    profile_switch: bool,
+    verify_interval: []const u8,
+    volume_text: ?[]const u8,
+    restart_change: ?[]const u8,
+) !Fixture {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -112,6 +135,12 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool, ve
     const log = try std.fmt.allocPrint(arena, "{s}/log", .{root});
     const sleep_log = try std.fmt.allocPrint(arena, "{s}/sleep-log", .{root});
     const status = try std.fmt.allocPrint(arena, "{s}/status", .{root});
+    const volume_file = try std.fmt.allocPrint(arena, "{s}/volume", .{root});
+    const volume_state = try std.fmt.allocPrint(arena, "{s}/sink-volume", .{root});
+    const restart_count = try std.fmt.allocPrint(arena, "{s}/restart-count", .{root});
+    if (volume_text) |text| {
+        try tmp.dir.writeFile(io, .{ .sub_path = "volume", .data = text });
+    }
     const moved = try std.fmt.allocPrint(arena, "{s}/moved", .{root});
     const ticks = try std.fmt.allocPrint(arena, "{s}/ticks", .{root});
     const path = try std.fmt.allocPrint(arena, "{s}:/usr/bin:/bin", .{bin});
@@ -121,6 +150,13 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool, ve
     try env.put("GBT_DEVICES", devices);
     try env.put("GBT_NETAUDIO", try std.fmt.allocPrint(arena, "{s}/netaudio", .{bin}));
     try env.put("GBT_LINK_STATUS", status);
+    try env.put("GBT_VOLUME_FILE", volume_file);
+    try env.put("FAKE_VOLUME_FILE", volume_file);
+    if (restart_change) |text| {
+        try env.put("FAKE_RESTART_VOLUME", text);
+        try env.put("FAKE_RESTART_COUNT", restart_count);
+    }
+    try env.put("FAKE_VOLUME", volume_state);
     try env.put("GBT_PORT", "47990");
     try env.put("FAKE_STATE", state);
     try env.put("FAKE_LOG", log);
@@ -142,6 +178,7 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool, ve
         .log = try tmp.dir.readFileAlloc(io, "log", arena, .limited(1 << 20)),
         .state = try tmp.dir.readFileAlloc(io, "state", arena, .limited(1 << 20)),
         .sleep_log = try tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)),
+        .volume = tmp.dir.readFileAlloc(io, "sink-volume", arena, .limited(1 << 20)) catch "",
     };
 }
 
@@ -150,14 +187,14 @@ test "default-sink fallback is moved to the speaker sink and logged" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, false, false, "0.2");
+    const f = try runBridge(arena, false, false, "0.2", null, null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream landed on another sink; moving it to the speaker") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") != null);
-    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 100%") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 60%") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
 
     try std.testing.expect(std.mem.find(u8, f.log, "move-sink-input 99 3735") != null);
-    try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 100%") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 60%") != null);
     try std.testing.expect(std.mem.find(u8, f.log, "default-sink") == null);
 
     try std.testing.expectEqualStrings("99 3735\n", f.state);
@@ -168,7 +205,7 @@ test "a stream that cannot be moved is restarted, never reported linked" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, true, false, "0.2");
+    const f = try runBridge(arena, true, false, "0.2", null, null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream landed on another sink; moving it to the speaker") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream not on the speaker sink; restarting") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") == null);
@@ -180,7 +217,7 @@ test "a profile switch mid-stream moves the fallen-back stream when the speaker 
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, false, true, "0.2");
+    const f = try runBridge(arena, false, true, "0.2", null, null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink lost; waiting for it to return") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream left the speaker sink; moving it back") != null);
@@ -196,11 +233,48 @@ test "a malformed or zero verify interval falls back to one second" {
     const arena = arena_state.allocator();
 
     for ([_][]const u8{ "abc", "0", "-1", "", "1.2.3", " ", "0.0001", "0.05" }) |bad| {
-        const f = try runBridge(arena, false, false, bad);
+        const f = try runBridge(arena, false, false, bad, null, null);
         try std.testing.expect(std.mem.find(u8, f.sleep_log, "1\n") != null);
         if (bad.len > 0) {
             const line = try std.fmt.allocPrint(arena, "{s}\n", .{bad});
             try std.testing.expect(std.mem.find(u8, f.sleep_log, line) == null);
         }
+    }
+}
+
+test "configured volume is applied at start and logged" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, false, false, "0.2", "35\n", null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 35%") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 35%") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "volume 100%") == null);
+    try std.testing.expectEqualStrings("35\n", f.volume);
+}
+
+test "a changed volume survives a forced pipeline restart" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, true, false, "0.2", "35\n", "25\n");
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 35%") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 25%") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 35%") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-sink-volume bluez_output.aa_bb_cc_dd_ee_ff.1 25%") != null);
+    try std.testing.expectEqualStrings("25\n", f.volume);
+}
+
+test "a malformed volume file falls back to the default speech volume" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    for ([_][]const u8{ "abc\n", "101\n", "-1\n", "\n", "007\n" }) |bad| {
+        const f = try runBridge(arena, false, false, "0.2", bad, null);
+        try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 60%") != null);
+        try std.testing.expectEqualStrings("60\n", f.volume);
     }
 }

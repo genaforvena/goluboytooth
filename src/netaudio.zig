@@ -877,6 +877,51 @@ pub const LinkStatus = struct {
     }
 };
 
+/// Desired speaker volume, in percent, when the control file is missing or malformed.
+pub const default_volume: u8 = 60;
+
+/// Parse a persisted volume: one integer from 0 to 100 with surrounding whitespace allowed.
+pub fn parseVolume(text: []const u8) ?u8 {
+    const s = std.mem.trim(u8, text, " \t\r\n");
+    if (s.len == 0 or s.len > 3) return null;
+    if (s.len > 1 and s[0] == '0') return null;
+    for (s) |c| if (c < '0' or c > '9') return null;
+    const v = std.fmt.parseInt(u8, s, 10) catch return null;
+    if (v > 100) return null;
+    return v;
+}
+
+/// The control file shared by the bridge and `netaudio volume`. GBT_VOLUME_FILE overrides it
+/// (tests); otherwise it is $XDG_CONFIG_HOME/goluboytooth/volume or ~/.config/goluboytooth/volume.
+pub fn volumePath(allocator: std.mem.Allocator, environ_map: *const std.process.Environ.Map) ![]const u8 {
+    if (environ_map.get("GBT_VOLUME_FILE")) |p| return allocator.dupe(u8, p);
+    if (environ_map.get("XDG_CONFIG_HOME")) |cfg| {
+        return std.fs.path.join(allocator, &.{ cfg, "goluboytooth", "volume" });
+    }
+    const home = environ_map.get("HOME") orelse ".";
+    return std.fs.path.join(allocator, &.{ home, ".config", "goluboytooth", "volume" });
+}
+
+/// Read the persisted desired volume; a missing, unreadable or malformed file yields the default.
+pub fn readVolume(io: Io, path: []const u8) u8 {
+    var buf: [32]u8 = undefined;
+    const text = std.Io.Dir.cwd().readFile(io, path, &buf) catch return default_volume;
+    return parseVolume(text) orelse default_volume;
+}
+
+/// Atomically replace the persisted desired volume (write a sibling temp file, then rename).
+pub fn writeVolume(io: Io, path: []const u8, volume: u8) !void {
+    if (volume > 100) return error.InvalidVolume;
+    const cwd = std.Io.Dir.cwd();
+    if (std.fs.path.dirname(path)) |dir| try cwd.createDirPath(io, dir);
+    var text_buf: [8]u8 = undefined;
+    const text = try std.fmt.bufPrint(&text_buf, "{d}\n", .{volume});
+    const tmp_path = try std.fmt.allocPrint(std.heap.page_allocator, "{s}.tmp", .{path});
+    defer std.heap.page_allocator.free(tmp_path);
+    cwd.writeFile(io, .{ .sub_path = tmp_path, .data = text }) catch |err| return err;
+    cwd.rename(tmp_path, cwd, path, io) catch |err| return err;
+}
+
 /// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams, each
 /// carrying one read of up to 10 ms (the final one may be shorter).
 pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, in: *Io.Reader) !void {
@@ -902,7 +947,32 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [512]u8 = undefined;
     var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE\n";
+    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100]\n";
+    if (args.len >= 2 and std.mem.eql(u8, args[1], "volume") and args.len <= 3) {
+        const path = try volumePath(init.arena.allocator(), init.environ_map);
+        if (args.len == 2) {
+            try stdout.interface.print("{d}\n", .{readVolume(init.io, path)});
+            try stdout.interface.flush();
+            return 0;
+        }
+        const v = parseVolume(args[2]) orelse {
+            var err_buf: [256]u8 = undefined;
+            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
+            try stderr.interface.writeAll("netaudio: volume must be an integer from 0 to 100\n");
+            try stderr.interface.flush();
+            return 2;
+        };
+        writeVolume(init.io, path, v) catch |err| {
+            var err_buf: [512]u8 = undefined;
+            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
+            try stderr.interface.print("netaudio: cannot write volume file: {s}\n", .{@errorName(err)});
+            try stderr.interface.flush();
+            return 2;
+        };
+        try stdout.interface.print("{d}\n", .{v});
+        try stdout.interface.flush();
+        return 0;
+    }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "send") and (args.len == 3 or args.len == 4)) {
         const port: u16 = if (args.len == 4)
             std.fmt.parseInt(u16, args[3], 10) catch {
@@ -1981,4 +2051,32 @@ test "breaker: multiple pre-playout zero regions each accept late datagrams" {
             z -= 1;
         }
     }
+}
+
+test "volume control: parse, default fallback, and atomic replace" {
+    const io = std.testing.io;
+    try std.testing.expectEqual(@as(?u8, 0), parseVolume("0\n"));
+    try std.testing.expectEqual(@as(?u8, 100), parseVolume(" 100 "));
+    try std.testing.expectEqual(@as(?u8, 35), parseVolume("35\n"));
+    for ([_][]const u8{ "", "101", "-1", "1.5", "abc", "007", "1000" }) |bad| {
+        try std.testing.expectEqual(@as(?u8, null), parseVolume(bad));
+    }
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.createDirPath(io, "config");
+    const root = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/config/volume", .{tmp.sub_path});
+    defer std.testing.allocator.free(root);
+
+    // Missing or malformed file reads as the sane speech default.
+    try std.testing.expectEqual(default_volume, readVolume(io, root));
+    try tmp.dir.writeFile(io, .{ .sub_path = "config/volume", .data = "bogus\n" });
+    try std.testing.expectEqual(default_volume, readVolume(io, root));
+
+    // A persisted value replaces the file atomically and is read back.
+    try writeVolume(io, root, 25);
+    try std.testing.expectEqual(@as(u8, 25), readVolume(io, root));
+    try writeVolume(io, root, 0);
+    try std.testing.expectEqual(@as(u8, 0), readVolume(io, root));
+    try std.testing.expectError(error.InvalidVolume, writeVolume(io, root, 101));
 }
