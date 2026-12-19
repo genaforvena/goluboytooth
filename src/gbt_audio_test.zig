@@ -6,6 +6,7 @@ const Fixture = struct {
     out: []const u8,
     log: []const u8,
     state: []const u8,
+    sleep_log: []const u8,
 };
 
 const fake_pactl =
@@ -70,15 +71,22 @@ const fake_netaudio =
 
 const fake_sleep =
     \\#!/bin/sh
+    \\printf '%s\n' "$1" >> "$FAKE_SLEEP_LOG"
     \\# The bridge's post-playback retry sleep ends this fake run by stopping the bridge.
-    \\if [ "$1" = "2" ]; then
+    \\# A one-second monitor sleep also ends it: the invalid-interval tests expect sleep 1.
+    \\if [ "$1" = "2" ] || [ "$1" = "1" ]; then
     \\  kill -TERM "$PPID" 2>/dev/null
     \\  exit 0
     \\fi
-    \\exec /bin/sleep "$1"
+    \\case "$1" in
+    \\  0.2) exec /bin/sleep "$1" ;;
+    \\esac
+    \\# Any other verify value is the bug under test; stop immediately so the test fails fast.
+    \\kill -TERM "$PPID" 2>/dev/null
+    \\exit 0
 ;
 
-fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool) !Fixture {
+fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool, verify_interval: []const u8) !Fixture {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -102,6 +110,7 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool) !F
     const devices = try std.fmt.allocPrint(arena, "{s}/devices.json", .{root});
     const state = try std.fmt.allocPrint(arena, "{s}/state", .{root});
     const log = try std.fmt.allocPrint(arena, "{s}/log", .{root});
+    const sleep_log = try std.fmt.allocPrint(arena, "{s}/sleep-log", .{root});
     const status = try std.fmt.allocPrint(arena, "{s}/status", .{root});
     const moved = try std.fmt.allocPrint(arena, "{s}/moved", .{root});
     const ticks = try std.fmt.allocPrint(arena, "{s}/ticks", .{root});
@@ -115,12 +124,13 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool) !F
     try env.put("GBT_PORT", "47990");
     try env.put("FAKE_STATE", state);
     try env.put("FAKE_LOG", log);
+    try env.put("FAKE_SLEEP_LOG", sleep_log);
     try env.put("FAKE_FAIL_MOVE", if (fail_move) "1" else "0");
     try env.put("FAKE_MOVED", moved);
     try env.put("FAKE_TICKS", ticks);
     try env.put("FAKE_PROFILE_SWITCH", if (profile_switch) "1" else "0");
     try env.put("FAKE_PLAY_SLEEP", if (profile_switch) "2" else "1");
-    try env.put("GBT_VERIFY_INTERVAL", "0.2");
+    try env.put("GBT_VERIFY_INTERVAL", verify_interval);
 
     const result = try std.process.run(arena, io, .{
         .argv = &.{ "/bin/sh", "packaging/gbt-audio.sh" },
@@ -131,6 +141,7 @@ fn runBridge(arena: std.mem.Allocator, fail_move: bool, profile_switch: bool) !F
         .out = result.stdout,
         .log = try tmp.dir.readFileAlloc(io, "log", arena, .limited(1 << 20)),
         .state = try tmp.dir.readFileAlloc(io, "state", arena, .limited(1 << 20)),
+        .sleep_log = try tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)),
     };
 }
 
@@ -139,7 +150,7 @@ test "default-sink fallback is moved to the speaker sink and logged" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, false, false);
+    const f = try runBridge(arena, false, false, "0.2");
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream landed on another sink; moving it to the speaker") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 100%") != null);
@@ -157,7 +168,7 @@ test "a stream that cannot be moved is restarted, never reported linked" {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, true, false);
+    const f = try runBridge(arena, true, false, "0.2");
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream landed on another sink; moving it to the speaker") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream not on the speaker sink; restarting") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") == null);
@@ -169,7 +180,7 @@ test "a profile switch mid-stream moves the fallen-back stream when the speaker 
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const f = try runBridge(arena, false, true);
+    const f = try runBridge(arena, false, true, "0.2");
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream linked to the speaker sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink lost; waiting for it to return") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "audio: stream left the speaker sink; moving it back") != null);
@@ -177,4 +188,19 @@ test "a profile switch mid-stream moves the fallen-back stream when the speaker 
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expect(std.mem.find(u8, f.log, "move-sink-input 99 3736") != null);
     try std.testing.expectEqualStrings("99 3736\n", f.state);
+}
+
+test "a malformed or zero verify interval falls back to one second" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    for ([_][]const u8{ "abc", "0", "-1", "", "1.2.3", " " }) |bad| {
+        const f = try runBridge(arena, false, false, bad);
+        try std.testing.expect(std.mem.find(u8, f.sleep_log, "1\n") != null);
+        if (bad.len > 0) {
+            const line = try std.fmt.allocPrint(arena, "{s}\n", .{bad});
+            try std.testing.expect(std.mem.find(u8, f.sleep_log, line) == null);
+        }
+    }
 }
