@@ -38,8 +38,10 @@ Working today, without the speaker:
   example copied from documentation will not be flagged, so do not rely on it to prove the check
   works (an address with anything else around it, such as a real prefix, still counts).
 - A second computer can play to the speaker over the network without knowing it is Bluetooth. The
-  hub's audio service buffers 5 seconds, so a link gap shorter than that loses no audio. The
-  datagram format is in `src/netaudio.zig`.
+  hub's audio service holds 5 seconds of audio in a ring buffer, so a link gap shorter than that
+  loses no audio. It also plays only to the speaker: each stream is checked against the speaker
+  sink once per second and moved back if it landed elsewhere, and a stream that cannot be moved is
+  restarted. The datagram format is in `src/netaudio.zig`.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
