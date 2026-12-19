@@ -11,28 +11,80 @@ devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
 want=$(tr -d '\n' < "$devices" 2>/dev/null |
   sed -n 's/.*"address"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' |
   tr 'A-F' 'a-f' | tr -d ':-_')
+# Print the speaker sink's index and name, space separated, or nothing when it is absent.
+speaker_sink() {
+  pactl list short sinks 2>/dev/null |
+    while read -r id name _; do
+      addr=$(printf '%s' "$name" | sed -n 's/^bluez_output\.//p' |
+        tr 'A-F' 'a-f' | tr -d ':_-')
+      case "$addr" in
+        "$want"|"$want".*)
+          printf '%s %s\n' "$id" "$name"
+          break
+          ;;
+      esac
+    done
+}
+
+# pw-play silently falls back to the default sink when its --target does not resolve yet
+# (verified with an unknown target: the stream landed on the default sink with no error).
+# Check the new sink-input after each start, move it to the speaker if it landed elsewhere,
+# and restart the pipeline if it cannot be put on the speaker sink.
 while :; do
   sink=""
+  sink_id=""
   if [ -n "$want" ]; then
-    sink=$(pactl list short sinks 2>/dev/null |
-      while read -r _ name _; do
-        addr=$(printf '%s' "$name" | sed -n 's/^bluez_output\.//p' |
-          tr 'A-F' 'a-f' | tr -d ':_-')
-        case "$addr" in
-          "$want"|"$want".*)
-            printf '%s\n' "$name"
-            break
-            ;;
-        esac
-      done)
+    line=$(speaker_sink)
+    if [ -n "$line" ]; then
+      sink_id=${line%% *}
+      sink=${line#* }
+    fi
   fi
   if [ -z "$sink" ]; then
     sleep 2
     continue
   fi
-  echo "audio: speaker sink found"
+  pactl set-sink-volume "$sink" 100% 2>/dev/null || true
+  vol=$(pactl get-sink-volume "$sink" 2>/dev/null |
+    sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p')
+  echo "audio: speaker sink found; volume ${vol:-UNKNOWN}"
+  before=$(pactl list short sink-inputs 2>/dev/null | awk '{printf "%s ", $1}')
   "$bin" receive 0.0.0.0 "$port" "$status" |
-    pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>/dev/null
+    pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>/dev/null &
+  play_pid=$!
+  input=""
+  tries=0
+  while [ "$tries" -lt 15 ]; do
+    sleep 0.2
+    input=$(pactl list short sink-inputs 2>/dev/null | awk -v before="$before" '
+      BEGIN { n = split(before, ids, " "); for (i = 1; i <= n; i++) if (ids[i] != "") seen[ids[i]] = 1 }
+      !($1 in seen) { print $1; exit }')
+    if [ -n "$input" ]; then
+      break
+    fi
+    kill -0 "$play_pid" 2>/dev/null || break
+    tries=$((tries + 1))
+  done
+  if [ -n "$input" ]; then
+    on=$(pactl list short sink-inputs 2>/dev/null |
+      awk -v id="$input" '$1 == id { print $2; exit }')
+    if [ "$on" != "$sink_id" ]; then
+      echo "audio: stream landed on another sink; moving it to the speaker"
+      pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
+      on=$(pactl list short sink-inputs 2>/dev/null |
+        awk -v id="$input" '$1 == id { print $2; exit }')
+    fi
+    if [ "$on" = "$sink_id" ]; then
+      echo "audio: stream linked to the speaker sink"
+    else
+      echo "audio: stream not on the speaker sink; restarting"
+      kill "$play_pid" 2>/dev/null || true
+    fi
+  else
+    echo "audio: stream did not appear; restarting"
+    kill "$play_pid" 2>/dev/null || true
+  fi
+  wait "$play_pid" 2>/dev/null || true
   echo "audio: playback stopped; retrying"
   sleep 2
 done

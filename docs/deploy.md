@@ -30,6 +30,11 @@ plays only to the BlueZ speaker sink matching the configured speaker's address; 
 is not `connected` (or is older than 30 seconds, so a dead connect loop fails closed), received
 audio waits in the 5-second ring buffer. Both units have `Restart=always`, so killing either
 process is harmless.
+On every stream start the audio bridge sets the speaker sink volume to 100% and logs the level
+it reads (`audio: speaker sink found; volume ...`). Because `pw-play` silently falls back to the
+default sink when `--target` does not resolve at startup, the bridge checks each new sink-input,
+moves it to the speaker sink if it landed elsewhere, and restarts the pipeline if it cannot;
+its journal shows `audio: stream linked to the speaker sink` when the stream is on the speaker.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
