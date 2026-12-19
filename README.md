@@ -14,11 +14,10 @@ the link's history after that is mostly UNKNOWN: `bluetoothctl info` shows wheth
 right now, but not how long it has been up. The connect loop's journal is the one exception: it
 printed `UNKNOWN (unreachable)` at 2026-12-18 21:11Z and `connected` again at 21:14Z (3 minutes),
 and again `UNKNOWN (unreachable)` at 2026-12-19 09:33Z with `connected` 16 s later, so the loop
-saw the link lost and restored twice. Observed 2026-12-19
-10:35Z: the connect loop process is alive and rewrites its status every pass
-(`~/.config/goluboytooth/link-status` modified seconds earlier, `connected`), and `bluetoothctl
-info` shows the speaker connected. That is live evidence the link is up now; the capture gap
-still hides its history.
+Observed 2026-12-19 12:29Z: the connect loop process is alive and rewrites its status every
+pass (`~/.config/goluboytooth/link-status` modified seconds earlier, `connected`), and
+`bluetoothctl info` shows the speaker connected. That is live evidence the link is up now; the
+capture gap still hides its history.
 
 Working today, without the speaker:
 
