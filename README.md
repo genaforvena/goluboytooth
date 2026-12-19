@@ -45,7 +45,8 @@ Working today, without the speaker:
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
   status is only the last pass, but at 2026-12-19 07:40Z the loop process was alive and the
   status file was freshly rewritten, so the link was up then. Its history since the capture
-  stopped at 07:16Z is UNKNOWN (see [Deploying](docs/deploy.md)).
+  stopped at 07:16Z is mostly UNKNOWN, except the one drop the journal shows (see State above and
+  [Deploying](docs/deploy.md)).
 
 ## Tests
 
