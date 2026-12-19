@@ -20,7 +20,7 @@ Working today, without the speaker:
   and reason code. `FILE` is required: with none it prints usage and fails.
 - `zig build drops -- FILE...` reports each link: how long it lived, why it ended, the gap before
   the next, and a tally of distinct reasons. Over several files it pairs links across file
-  boundaries. The 24-hour baseline report is in [docs/baseline-report.md](docs/baseline-report.md).
+  boundaries. `FILE` is required: with none it prints usage and fails.
   No recording is committed (a capture can hold a bonding key; the leak check refuses one).
   To get one, record with `btmon -w FILE.snoop` while the speaker connects, or take a file
   from `.mishe-tauftauf/private/captures/` on the hub, then pass it as `FILE`.
