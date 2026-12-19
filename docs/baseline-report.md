@@ -64,9 +64,13 @@ with the audio unit active. The receiver had restarted once at 2026-12-17T20:11:
 break there; treat the stream as continuous apart from it. The connect loop prints only when its
 status changes; its journal shows the speaker was `UNKNOWN (unreachable)` twice during the stream:
 2026-12-18 21:11:50Z to `connected` at 21:14:54Z (3 m 4 s) and 2026-12-19 09:33:13Z to
-`connected` at 09:33:29Z (16 s). The stream processes were not restarted across either. So the
-link did not stay up continuously; the reason codes are UNKNOWN because the capture had already
-stopped.
+`connected` at 09:33:29Z (16 s). The stream processes were not restarted across either. BlueZ's
+journal shows a third, shorter disturbance at 2026-12-19 09:38:11Z (`ext_io_disconnected`,
+`getpeername: Transport endpoint is not connected (107)`), followed a second later by Hands-Free
+traffic and a new AVRCP input device at 09:38:12Z, while the connect loop's status stayed
+`connected`. That reconnect fell between two loop status changes, so the loop's journal
+undercounts drops. So the link did not stay up continuously; the reason codes are UNKNOWN because
+the capture had already stopped (only errno 107 was logged, not an HCI reason).
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
 04:39:32Z–07:16:17Z of the stream (2 h 37 m), and `zig build drops` reports
