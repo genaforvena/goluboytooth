@@ -39,5 +39,5 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 2.4 | `a speaker that never answers is tried at most once per pause`; `a refused connect is unreachable`; `a connect that is never answered is given up` |
 | 2.5 | `connecting sends only BlueZ calls` |
 | 4.1 | `a link gap shorter than the buffer loses no audio`; `real UDP loopback: datagrams arrive, gap holds audio, output resumes in order` |
-| 5.1 | 17 tests carry a comment that starts `Breaker`, `Builder`, `Novice` or names a date, all in `src/btsnoop.zig`, and 12 tests are named `breaker: …` (11 in `src/netaudio.zig`, one `breaker fuzz: …` in `src/btsnoop.zig`); the filter `breaker` prints `All 13 tests passed` because it also matches the root test. With no radio, so `zig build test` |
+| 5.1 | 17 tests in `src/btsnoop.zig` carry a comment naming `Breaker`, `Builder`, `Novice` or a date, and 12 tests are named `breaker: …` (11 in `src/netaudio.zig`, one `breaker fuzz: …` in `src/btsnoop.zig`); the filter `breaker` prints `All 13 tests passed` because it also matches the root test. With no radio, so `zig build test` |
 
