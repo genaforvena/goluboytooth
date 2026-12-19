@@ -33,10 +33,13 @@ process is harmless.
 The desired volume lives in `~/.config/goluboytooth/volume` (one integer 0..100; default 60
 when missing or malformed). `netaudio volume` prints the current setting and
 `netaudio volume 35` atomically replaces it without restarting the bridge; the next stream start
-or reconnect applies it, and a change while linked is applied on the next verify pass. The
-bridge logs the level it reads (`audio: speaker sink found; volume 60%`); it never resets the
-sink to 100%. Because `pw-play` silently falls back to the
-default sink when `--target` does not resolve at startup, the bridge checks each new sink-input,
+or reconnect applies it, and a change while linked is applied on the next verify pass. After
+setting, the bridge reads the sink back and logs the observed level (`audio: speaker sink
+found; volume 60%`, or `audio: volume changed; volume 35%` when it changes); a failed set or a
+readback that does not match the desired level is retried on the next verify pass, and a
+reconnect reapplies the desired volume to the returning sink. It never resets the sink to 100%.
+Because `pw-play` silently falls back to the default sink when `--target` does not resolve at
+startup, the bridge checks each new sink-input,
 moves it to the speaker sink if it landed elsewhere, and restarts the pipeline if it cannot;
 its journal shows `audio: stream linked to the speaker sink` when the stream is on the speaker.
 It keeps checking once per second while the stream plays (`GBT_VERIFY_INTERVAL` overrides this;

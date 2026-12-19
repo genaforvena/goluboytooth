@@ -61,10 +61,38 @@ read_volume() {
   printf '%s\n' "$v"
 }
 
+# Print the front-left volume of the given sink as a percentage (e.g. 35%), or nothing.
+sink_volume() {
+  pactl get-sink-volume "$1" 2>/dev/null |
+    sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p'
+}
+
 # Print the sink id currently carrying the given sink-input, or nothing when it is gone.
 input_sink() {
   pactl list short sink-inputs 2>/dev/null |
     awk -v id="$1" '$1 == id { print $2; exit }'
+}
+
+# Bring the current speaker sink to the persisted desired volume. Read back after setting:
+# record it as applied only when the sink matches, so a failed set or a fresh reconnect is
+# retried on the next verify pass instead of being silently accepted.
+sync_volume() {
+  wantvol=$(read_volume)
+  vol=$(sink_volume "$sink")
+  if [ "$sink_id" = "$applied_sink_id" ] && [ "$vol" = "${wantvol}%" ] &&
+    [ "$applied_volume" = "$wantvol" ]; then
+    return 0
+  fi
+  pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
+  vol=$(sink_volume "$sink")
+  echo "audio: volume changed; volume ${vol:-UNKNOWN}"
+  if [ "$vol" = "${wantvol}%" ]; then
+    applied_sink_id=$sink_id
+    applied_volume=$wantvol
+  else
+    applied_sink_id=""
+    applied_volume=""
+  fi
 }
 
 # pw-play silently falls back to the default sink when its --target does not resolve yet
@@ -73,6 +101,8 @@ input_sink() {
 # and restart the pipeline if it cannot be put on the speaker sink. Keep checking while it
 # plays: a profile switch or reconnect can move the live stream to the default sink, or make
 # the speaker sink vanish and return under a new id, without pw-play exiting.
+applied_sink_id=""
+applied_volume=""
 while :; do
   sink=""
   sink_id=""
@@ -89,10 +119,14 @@ while :; do
   fi
   wantvol=$(read_volume)
   pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
-  vol=$(pactl get-sink-volume "$sink" 2>/dev/null |
-    sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p')
+  vol=$(sink_volume "$sink")
   echo "audio: speaker sink found; volume ${vol:-UNKNOWN}"
-  applied_volume=$wantvol
+  applied_sink_id=""
+  applied_volume=""
+  if [ "$vol" = "${wantvol}%" ]; then
+    applied_sink_id=$sink_id
+    applied_volume=$wantvol
+  fi
   before=$(pactl list short sink-inputs 2>/dev/null | awk '{printf "%s ", $1}')
   "$bin" receive 0.0.0.0 "$port" "$status" |
     pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>/dev/null &
@@ -150,17 +184,12 @@ while :; do
           echo "audio: speaker sink lost; waiting for it to return"
           state=lost
         fi
+        applied_sink_id=""
+        applied_volume=""
         continue
       fi
       if [ "$on" = "$sink_id" ]; then
-        wantvol=$(read_volume)
-        if [ "$wantvol" != "$applied_volume" ]; then
-          pactl set-sink-volume "$sink" "${wantvol}%" 2>/dev/null || true
-          vol=$(pactl get-sink-volume "$sink" 2>/dev/null |
-            sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p')
-          echo "audio: volume changed; volume ${vol:-UNKNOWN}"
-          applied_volume=$wantvol
-        fi
+        sync_volume
         if [ "$state" != linked ]; then
           echo "audio: stream linked to the speaker sink"
           state=linked
@@ -171,6 +200,7 @@ while :; do
       pactl move-sink-input "$input" "$sink_id" 2>/dev/null || true
       on=$(input_sink "$input")
       if [ "$on" = "$sink_id" ]; then
+        sync_volume
         echo "audio: stream linked to the speaker sink"
         state=linked
       else
