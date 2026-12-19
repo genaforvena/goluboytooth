@@ -78,17 +78,23 @@ there or restart the pipeline if it cannot; the service restarted at 11:44:40Z a
 silent-stream test at the speaker.
 
 The connect loop prints only when its status changes; its journal shows the speaker was
-`UNKNOWN (unreachable)` twice: 2026-12-18 21:11:50Z to `connected` at 21:14:54Z (3 m 4 s)
-and 2026-12-19 09:33:13Z to `connected` at 09:33:29Z (16 s). The inner receiver/player pair
-was not restarted across either event (it restarted at 11:29:54Z, after both). BlueZ's journal
+`UNKNOWN (unreachable)` three times: 2026-12-18 21:11:50Z to `connected` at 21:14:54Z (3 m 4 s),
+2026-12-19 09:33:13Z to `connected` at 09:33:29Z (16 s), and 2026-12-19 21:36:34Z to `connected`
+at 21:41:12Z (4 m 38 s; the loop was restarted at 21:37:57Z during the gap). The inner
+receiver/player pair was not restarted across the first two events (it restarted at 11:29:54Z,
+after both). BlueZ's journal
 shows a third, shorter disturbance at 2026-12-19 09:38:11Z (`ext_io_disconnected`,
 `getpeername: Transport endpoint is not connected (107)`), followed a second later by Hands-Free
 traffic and a new AVRCP input device at 09:38:12Z, while the connect loop's status stayed
 `connected`. That reconnect fell between two loop status changes, so the loop's journal
-undercounts drops. All three disturbances happened while the stream was playing to `iec958`,
-not to the speaker, so they are unaccompanied link drops and say nothing about whether silence
-keeps the speaker on. The reason codes are UNKNOWN because the capture had already stopped
-(only errno 107 was logged, not an HCI reason).
+undercounts drops. The first three disturbances happened while the stream was playing to
+`iec958`, not to the speaker, so they are unaccompanied link drops and say nothing about whether
+silence keeps the speaker on. The 21:36:34Z gap was different: the audio service logged the
+stream linked to the speaker sink since 2026-12-19 19:05:20Z, then `speaker sink lost` at
+21:36:31Z and linked to the speaker sink again at 21:41:12Z, so the speaker went away while a
+stream was draining to it. The reason codes are UNKNOWN because the capture had already stopped
+(only errno 107 was logged, not an HCI reason), and a silent stream alone does not prove the
+speaker stayed on: the speaker may have been powered off or moved out of range.
 
 The root capture writer, however, stopped at 07:16:17Z. The recording covers only
 04:39:32Z–07:16:17Z of the sender's run (2 h 37 m), and during that part the stream was playing
