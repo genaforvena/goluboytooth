@@ -908,6 +908,13 @@ test "capture listener closing mid-capture restores playback with unreadable car
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }
 
+fn dumpMidClose(f: Fixture) void {
+    std.debug.print(
+        "\nmid-close debug: after_profile={s} after_pw_live={s} after_stream={s}\nout:\n{s}\nlog:\n{s}\nsleep:\n{s}\n",
+        .{ f.after_profile, f.after_pw_live, f.after_stream, f.out, f.log, f.sleep_log },
+    );
+}
+
 test "capture listener closing mid-capture stops a recorder that ignores EPIPE and restores playback" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -919,6 +926,7 @@ test "capture listener closing mid-capture stops a recorder that ignores EPIPE a
         .link_word = "connected\n",
     });
     const st = try parseStream(arena, f.after_stream);
+    if (!std.mem.eql(u8, f.after_profile, "a2dp-sink\n")) dumpMidClose(f);
     try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
     try std.testing.expectEqualStrings("0\n", f.after_pw_live);
     try std.testing.expect(!st.capture_flowing);
@@ -942,6 +950,7 @@ test "capture listener closing mid-capture kills a recorder that ignores TERM an
         .link_word = "connected\n",
     });
     const st = try parseStream(arena, f.after_stream);
+    if (!std.mem.eql(u8, f.after_profile, "a2dp-sink\n")) dumpMidClose(f);
     try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
     try std.testing.expectEqualStrings("0\n", f.after_pw_live);
     try std.testing.expect(!st.capture_flowing);
