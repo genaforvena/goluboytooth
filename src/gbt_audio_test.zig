@@ -334,6 +334,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .argv = &.{
                 "/bin/sh", "-c",
                 \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; exec cat "$GBT_CAPTURE_FIFO" > "$FAKE_LISTENER_OUT" ) & r=$!
+                \\trap 'while read -r _kp; do [ -n "$_kp" ] || continue; kill -9 "$_kp" 2>/dev/null; done < "$FAKE_PW_RECORD_PID_FILE" 2>/dev/null' EXIT TERM INT
                 \\alive() { kill -0 "$1" 2>/dev/null || return 1; read -r _ _ st _ < "/proc/$1/stat" 2>/dev/null || return 0; [ "$st" != Z ]; }
                 \\/bin/sh packaging/gbt-audio.sh & p1=$!
                 \\i=0
@@ -384,10 +385,11 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\  i=$((i+1))
                 \\done
                 \\printf '%s\n' "$live" > "$GBT_STREAM_STATUS.pw-live"
+                \\while read -r pid; do [ -n "$pid" ] || continue; kill -9 "$pid" 2>/dev/null; done < "$FAKE_PW_RECORD_PID_FILE"
                 \\exit $rc
             },
             .environ_map = &env,
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
         })
     else if (opts.early_close)
         try std.process.run(arena, io, .{
@@ -844,6 +846,30 @@ test "kill -9 during capture then restart reaps the orphan and restores playback
     try std.testing.expectEqualStrings("3735", st.stream_sink.?);
     try std.testing.expect(st.linked);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
+}
+
+test "kill -9 during capture with a recorder that ignores TERM then restart reaps the orphan and restores playback" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .crash_restart = true,
+        .pw_record_stubborn = true,
+        .pw_record_ignore_term = true,
+        .link_word = "connected\n",
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqualStrings("1\n", f.old_subshell);
+    try std.testing.expectEqualStrings("1\n", f.old_alive);
+    try std.testing.expectEqualStrings("1\n", f.old_dead);
+    try std.testing.expectEqualStrings("0\n", f.pw_live);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("3735", st.speaker_sink.?);
+    try std.testing.expectEqualStrings("3735", st.stream_sink.?);
+    try std.testing.expect(st.linked);
 }
 
 test "capture profile restore tries once when the card profile is unreadable" {

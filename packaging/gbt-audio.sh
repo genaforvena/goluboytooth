@@ -237,13 +237,27 @@ reap_orphan_capture() {
       cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
       case "$cmd" in
         *gbt-audio*)
+          # The waiter kills its recorder on TERM; give it enough time to finish that
+          # teardown (and exit) before falling back to KILL on the waiter alone.
           kill "$pid" 2>/dev/null || true
           n=0
-          while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do
+          while [ "$n" -lt 30 ]; do
+            kill -0 "$pid" 2>/dev/null || break
+            st=""
+            if [ -r "/proc/$pid/stat" ]; then
+              read -r _ _ st _ < "/proc/$pid/stat" 2>/dev/null || true
+            fi
+            [ "$st" = Z ] && break
             sleep 0.1 2>/dev/null || true
             n=$((n + 1))
           done
-          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
+          if kill -0 "$pid" 2>/dev/null; then
+            st=""
+            if [ -r "/proc/$pid/stat" ]; then
+              read -r _ _ st _ < "/proc/$pid/stat" 2>/dev/null || true
+            fi
+            [ "$st" = Z ] || kill -9 "$pid" 2>/dev/null || true
+          fi
           ;;
       esac
     fi
@@ -280,7 +294,13 @@ start_capture_waiter() {
       wait "$p" 2>/dev/null || true
     }
     on_term() {
-      if [ -n "$child" ]; then stop_child "$child"; fi
+      # A TERM to the waiter is the bridge reaping a killed session: kill the recorder
+      # immediately so the waiter cannot die first and leave it orphaned.
+      if [ -n "$child" ]; then
+        kill -9 "$child" 2>/dev/null || true
+        wait "$child" 2>/dev/null || true
+        child=""
+      fi
       rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true
       exit 0
     }

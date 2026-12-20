@@ -119,7 +119,8 @@ and escalates to KILL after one second even when the recorder ignores `EPIPE` or
 listener that closes early is never reported flowing. On
 startup it reaps a capture process left by a killed bridge (pidfile
 `<stream-status>.capture.pid` records the capture waiter's own PID, not the bridge exit's; the
-waiter kills its `pw-record` child on TERM) and, whenever no listener is attached, restores
+waiter kills its `pw-record` child immediately with KILL on TERM, and the reaper waits up to three
+seconds for the waiter to exit before KILLing the waiter) and, whenever no listener is attached, restores
 `a2dp-sink` from the card's observed active profile, so `kill -9` during a capture does not
 leave the speaker stuck on the capture profile. An unreadable active profile is UNKNOWN: the
 bridge still tries one bounded `a2dp-sink` restore at each bridge start and after each capture
