@@ -26,10 +26,10 @@ On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio
 service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker without Bluetooth
-setup: row 4.1 already carries the UDP path; row 4.6 is `landed`: `netaudio.exe` cross-builds,
+setup: row 4.1 already carries the UDP path; row 4.6 is `verified`: `netaudio.exe` cross-builds,
 and the readiness wait bounds each attempt by canceling a concurrent receive at the deadline
 instead of using a timed UDP receive (which Windows does not support), so the documented Windows
-send command can stream; breaker verification and playing from a real Windows PC (owner) remain.
+send command can stream; playing from a real Windows PC remains an owner exercise.
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
