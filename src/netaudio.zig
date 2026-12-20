@@ -773,6 +773,42 @@ pub const probe_retry_ms = 200;
 
 pub const ReadyState = enum { ready, not_ready, timeout };
 
+/// Wait for one datagram until the awake-clock deadline. The blocking socket receive runs on a
+/// concurrent task and is canceled at the deadline, so no timed `net_receive` is required (the
+/// Zig 0.17.1 Windows backend does not support it). Returns null when the deadline passes.
+pub fn receiveBefore(io: Io, socket: *const Io.net.Socket, buf: []u8, deadline_ns: i96) !?Io.net.IncomingMessage {
+    if (Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return null;
+    const Shared = struct {
+        done: Io.Event = .unset,
+        result: Io.net.Socket.ReceiveError!Io.net.IncomingMessage = undefined,
+        fn run(io_: Io, sock: *const Io.net.Socket, data: []u8, shared: *@This()) void {
+            shared.result = sock.receive(io_, data);
+            shared.done.set(io_);
+        }
+    };
+    var shared: Shared = .{};
+    var future = try io.concurrent(Shared.run, .{ io, socket, buf, &shared });
+    shared.done.waitTimeout(io, .{ .deadline = .{ .raw = .fromNanoseconds(deadline_ns), .clock = .awake } }) catch |err| switch (err) {
+        error.Timeout => {
+            _ = future.cancel(io);
+            if (shared.result) |msg| {
+                return msg;
+            } else |recv_err| {
+                switch (recv_err) {
+                    error.Canceled => return null,
+                    else => return recv_err,
+                }
+            }
+        },
+        error.Canceled => {
+            _ = future.cancel(io);
+            return error.Canceled;
+        },
+    };
+    _ = future.await(io);
+    return try shared.result;
+}
+
 /// Ask the hub route whether it is ready to accept audio: send the probe, retry until `wait_ms`
 /// elapses, and return ready, not_ready, or timeout. Only the hub's exact reply counts. A send
 /// or receive error (no route, unsupported address family, broadcast denied) is treated like an
@@ -786,9 +822,8 @@ pub fn awaitReady(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAd
         const slice_end_ns = @min(deadline_ns, attempt_ns + @as(i96, retry_ms) * std.time.ns_per_ms);
         if (socket.send(io, dest, probe_magic)) |_| {
             while (true) {
-                const now_ns = Io.Clock.awake.now(io).nanoseconds;
-                if (now_ns >= slice_end_ns) break;
-                const msg = socket.receiveTimeout(io, &reply_buf, .{ .deadline = .{ .raw = .fromNanoseconds(slice_end_ns), .clock = .awake } }) catch break;
+                const maybe_msg = receiveBefore(io, socket, &reply_buf, slice_end_ns) catch break;
+                const msg = maybe_msg orelse break;
                 if (!msg.from.eql(dest)) continue;
                 if (std.mem.eql(u8, msg.data, probe_ready)) return .ready;
                 if (std.mem.eql(u8, msg.data, probe_not_ready)) return .not_ready;
@@ -847,11 +882,10 @@ pub const UdpServer = struct {
         var started = false;
         while (true) {
             const started_ns = Io.Clock.awake.now(s.io).nanoseconds;
+            const rx_deadline_ns = started_ns + period_ns;
             while (true) {
-                const msg = s.socket.receiveTimeout(s.io, &wire, .{ .deadline = .fromNow(s.io, .{ .raw = .fromMilliseconds(1), .clock = .awake }) }) catch |err| switch (err) {
-                    error.Timeout => break,
-                    else => return err,
-                };
+                const maybe_msg = try receiveBefore(s.io, &s.socket, &wire, rx_deadline_ns);
+                const msg = maybe_msg orelse break;
                 if (msg.flags.trunc or msg.data.len > max_datagram) {
                     bridge.stats.ignored += 1;
                     continue;
@@ -2399,6 +2433,29 @@ test "sender command rejects input that is not whole stereo frames with one line
     const rc = try runSend(io, "127.0.0.1", 48010, &reader, &err, 500, 25);
     try std.testing.expectEqual(@as(u8, 1), rc);
     try std.testing.expectEqualStrings(send_input_error, err.buffered());
+}
+
+test "bounded receive times out on silence and receives a datagram" {
+    const io = std.testing.io;
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48011) };
+    const receiver = try addr.bind(io, .{ .mode = .dgram });
+    defer receiver.close(io);
+
+    var buf: [64]u8 = undefined;
+    const start = Io.Clock.awake.now(io).nanoseconds;
+    try std.testing.expect((try receiveBefore(io, &receiver, &buf, start + 30 * std.time.ns_per_ms)) == null);
+    const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
+    try std.testing.expect(elapsed >= 25 * std.time.ns_per_ms);
+    try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
+
+    const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const sender = try sender_addr.bind(io, .{ .mode = .dgram });
+    defer sender.close(io);
+    try sender.send(io, &addr, "hi");
+    const deadline = Io.Clock.awake.now(io).nanoseconds + 500 * std.time.ns_per_ms;
+    const got = (try receiveBefore(io, &receiver, &buf, deadline)) orelse return error.TestUnexpectedResult;
+    try std.testing.expectEqualStrings("hi", got.data);
+    try std.testing.expect(got.from.eql(&sender.address));
 }
 
 test "windows sender cross-builds to a PE32+ console executable" {

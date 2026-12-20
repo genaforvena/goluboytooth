@@ -26,10 +26,10 @@ On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio
 service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker without Bluetooth
-setup: row 4.1 already carries the UDP path; row 4.6 is `todo` again: `netaudio.exe` cross-builds,
-but the documented Windows send command cannot yet stream (the standard library's timed UDP
-receive is unavailable on Windows, so the readiness probe never reads the hub's reply and the
-sender exits 1), and playing from a real Windows PC remains an owner exercise.
+setup: row 4.1 already carries the UDP path; row 4.6 is `landed`: `netaudio.exe` cross-builds,
+and the readiness wait bounds each attempt by canceling a concurrent receive at the deadline
+instead of using a timed UDP receive (which Windows does not support), so the documented Windows
+send command can stream; breaker verification and playing from a real Windows PC (owner) remain.
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
@@ -76,8 +76,8 @@ Working today, without the speaker:
   also cross-compiles for Windows (`zig build -Dtarget=x86_64-windows`; the test
   `windows sender cross-builds to a PE32+ console executable` checks the build), and
   [Deploying](docs/deploy.md#windows-computer) has the copy-and-send command; no Bluetooth setup
-  is needed on that machine. The Windows send path is not working yet: its readiness probe
-  cannot wait on Windows (see State).
+  is needed on that machine. The bounded waits use a concurrent receive canceled at the deadline,
+  not a timed socket receive, so the same probe and stream work on Windows.
 - The bridge owns the speaker capture path: reading `~/.config/goluboytooth/capture.fifo`
   streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
   `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
