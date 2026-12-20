@@ -79,7 +79,10 @@ or reconnect applies it, and a change while linked is applied on the next verify
 setting, the bridge reads the sink back and logs the observed level (`audio: speaker sink
 found; volume 60%`, or `audio: volume changed; volume 35%` when it changes); a failed set or a
 readback that does not match the desired level is retried on the next verify pass, and a
-reconnect reapplies the desired volume to the returning sink. It never resets the sink to 100%.
+reconnect reapplies the desired volume to the returning sink. The readback accepts either the
+stereo `front-left` channel or the single `mono` channel (the HFP output sink used during
+capture reports `mono`), so capture does not turn the volume into UNKNOWN. It never resets the
+sink to 100%.
 Because `pw-play` silently falls back to the default sink when `--target` does not resolve at
 startup, the bridge checks each new sink-input,
 moves it to the speaker sink if it landed elsewhere, and restarts the pipeline if it cannot;
@@ -111,7 +114,11 @@ finds the speaker's `bluez_input` source and runs
 `pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into the pipe. Closing the
 pipe ends the capture process and restores the `a2dp-sink` profile; the normal playback monitor
 keeps the stream on the speaker sink across the profile change and reconnect, so the speaker is
-never left unplayable. The bridge keeps the FIFO write descriptor open from listener open to
+never left unplayable. While a capture listener is attached the card is in the HFP profile, so
+playback during capture uses the narrowband HFP output sink; the bridge does not switch back to
+`a2dp-sink` behind an open FIFO because that removes the HFP capture source and ends the
+session. A listener that wants A2DP playback closes the FIFO first and reopens it after. The
+bridge keeps the FIFO write descriptor open from listener open to
 capture end and probes for an attached reader with a zero-byte non-blocking open every 0.1 s
 (`dd oflag=nonblock`, which fails with `ENXIO` once the last reader closes), so no bytes are
 injected into the audio stream. When the reader is gone the waiter stops `pw-record` with TERM

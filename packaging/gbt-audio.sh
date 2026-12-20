@@ -128,10 +128,11 @@ read_volume() {
   printf '%s\n' "$v"
 }
 
-# Print the front-left volume of the given sink as a percentage (e.g. 35%), or nothing.
+# Print the front-left (or mono) volume of the given sink as a percentage (e.g. 35%), or nothing.
 sink_volume() {
   pactl get-sink-volume "$1" 2>/dev/null |
-    sed -n 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p'
+    sed -n -e 's/.*front-left: *[0-9]* *\/ *\([0-9]*%\).*/\1/p' \
+      -e 's/.*mono: *[0-9]* *\/ *\([0-9]*%\).*/\1/p'
 }
 
 # Print the sink id currently carrying the given sink-input, or nothing when it is gone.

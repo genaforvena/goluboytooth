@@ -97,7 +97,11 @@ const fake_pactl =
     \\    v=100
     \\    [ -f "$FAKE_VOLUME" ] && v=$(cat "$FAKE_VOLUME")
     \\    [ -n "${FAKE_GET_VOLUME:-}" ] && v=$FAKE_GET_VOLUME
-    \\    printf 'Volume: front-left: 65536 / %s%% / 0.00 dB\n' "$v"
+    \\    ch="front-left"
+    \\    if [ -n "${FAKE_PROFILE_FILE:-}" ] && [ -f "$FAKE_PROFILE_FILE" ]; then
+    \\      case "$(cat "$FAKE_PROFILE_FILE")" in headset-head-unit*) ch=mono ;; esac
+    \\    fi
+    \\    printf 'Volume: %s: 65536 / %s%% / 0.00 dB\n' "$ch" "$v"
     \\    ;;
     \\  move-sink-input)
     \\    if [ "${FAKE_FAIL_MOVE:-0}" != 1 ]; then
@@ -755,6 +759,26 @@ test "capture listener receives room audio and status publishes the capture targ
     try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expectEqualStrings("", f.stray);
+}
+
+test "mono HFP sink volume is read and reported during capture" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .volume_text = "80\n",
+        .stop_after_ticks = 6,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: speaker sink found; volume 80%") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "volume UNKNOWN") == null);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqualStrings("41", st.capture_device.?);
+    try std.testing.expectEqual(@as(?u8, 80), st.volume);
 }
 
 test "capture keeps flowing and playback relinks across sink loss and reconnect" {
