@@ -69,7 +69,12 @@ finds the speaker's `bluez_input` source and runs
 `pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into the pipe. Closing the
 pipe ends the capture process and restores the `a2dp-sink` profile; the normal playback monitor
 keeps the stream on the speaker sink across the profile change and reconnect, so the speaker is
-never left unplayable. Read it on the hub with, for example,
+never left unplayable. The bridge keeps the FIFO write descriptor open from listener open to
+recording start and probes it for a vanished reader, so a listener that closes early is never
+reported flowing. On startup it reaps a capture process left by a killed bridge (pidfile
+`<stream-status>.capture.pid`) and, whenever no listener is attached, restores `a2dp-sink` from
+the card's observed active profile, so `kill -9` during a capture does not leave the speaker
+stuck on the capture profile. Read it on the hub with, for example,
 `cat ~/.config/goluboytooth/capture.fifo > room.raw` (one listener; the pipe is not broadcast).
 The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
 `bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be

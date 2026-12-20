@@ -28,14 +28,15 @@ capturefifo="${GBT_CAPTURE_FIFO:-${XDG_CONFIG_HOME:-$HOME/.config}/goluboytooth/
 capture_profile="${GBT_CAPTURE_PROFILE:-headset-head-unit-msbc}"
 playback_profile="${GBT_PLAYBACK_PROFILE:-a2dp-sink}"
 capreq="${streamfile}.capture.$$"
-captl="${streamfile}.capture-ctl.$$"
+capgo="${streamfile}.capture-go.$$"
 capexit="${streamfile}.capture-exit.$$"
+cap_pid_file="${streamfile}.capture.pid"
 caperr="${TMPDIR:-/tmp}/gbt-capture-err.$$"
 capture_target=""
 capture_target_ok=0
-cap_waiter=""
 cap_pid=""
 cap_src_id=""
+cap_started=0
 cap_just_started=0
 switched_profile=0
 st_capture_device=""
@@ -44,13 +45,16 @@ st_capture_error=""
 card=""
 mkdir -p "$(dirname "$streamfile")" 2>/dev/null || true
 cleanup() {
-  [ -n "$cap_pid" ] && kill "$cap_pid" 2>/dev/null || true
-  [ -n "$cap_waiter" ] && kill "$cap_waiter" 2>/dev/null || true
+  if [ -n "$cap_pid" ]; then
+    kill "$cap_pid" 2>/dev/null || true
+    wait "$cap_pid" 2>/dev/null || true
+    cap_pid=""
+  fi
   if [ "$switched_profile" = 1 ] && [ -n "$card" ]; then
     pactl set-card-profile "$card" "$playback_profile" 2>/dev/null || true
     switched_profile=0
   fi
-  rm -f "$stream_tmp" "$errfile" "$capreq" "$captl" "$capexit" "$caperr"
+  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capexit" "$caperr" "$cap_pid_file"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
@@ -175,38 +179,112 @@ capture_source() {
     done
 }
 
-# Hold a write end open on the capture FIFO. The subshell unblocks when a listener opens the
-# FIFO and leaves the request marker behind; the bridge then selects the capture profile.
-start_capture_waiter() {
-  [ "$capture_target_ok" = 1 ] || return 0
-  rm -f "$capreq" 2>/dev/null || true
-  rm -f "$captl" 2>/dev/null || true
-  mkfifo -m 600 "$captl" 2>/dev/null || return 0
-  (
-    exec 3>"$capturefifo" || exit 0
-    : > "$capreq" 2>/dev/null || exit 0
-    read -r _ < "$captl" 2>/dev/null || true
-    exec 3>&-
-  ) &
-  cap_waiter=$!
+# The card's active profile, or nothing when it cannot be read.
+card_profile() {
+  [ -n "$card" ] || return 0
+  pactl list cards 2>/dev/null | awk -v c="$card" '
+    index($0, "Name: " c) > 0 { found = 1 }
+    found && /Active Profile:/ {
+      sub(/^[ \t]*Active Profile:[ \t]*/, "")
+      sub(/[ \t\r]*$/, "")
+      print
+      exit
+    }'
 }
 
-# Run pw-record from the speaker source into the listener FIFO. The wrapper records the exit
-# status so the bridge can tell a closed listener (SIGPIPE/EPIPE, 141) from a capture failure.
-start_capture() {
-  src_id=$1
-  src_name=$2
-  rm -f "$capexit" "$caperr" 2>/dev/null || true
+# Restore the playback profile whenever observation shows the card is not on it. This is
+# idempotent, so a restart after kill -9 recovers a card left on the capture profile.
+restore_playback_profile() {
+  [ -n "$card" ] || { switched_profile=0; return 0; }
+  cur=$(card_profile)
+  if [ "$cur" = "$playback_profile" ]; then
+    switched_profile=0
+    return 0
+  fi
+  if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
+    switched_profile=0
+    echo "audio: capture profile restored to $playback_profile"
+    return 0
+  fi
+  echo "audio: capture profile restore failed; retrying"
+  return 1
+}
+
+# Reap a capture subshell left behind by a previous bridge that was killed hard. The pidfile
+# is per stream-status path; verify the process command line before killing it.
+reap_orphan_capture() {
+  if [ -f "$cap_pid_file" ]; then
+    pid=$(cat "$cap_pid_file" 2>/dev/null)
+    case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+    if [ -n "$pid" ] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null; then
+      cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+      case "$cmd" in
+        *gbt-audio*)
+          kill "$pid" 2>/dev/null || true
+          n=0
+          while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 10 ]; do
+            sleep 0.1 2>/dev/null || true
+            n=$((n + 1))
+          done
+          if kill -0 "$pid" 2>/dev/null; then kill -9 "$pid" 2>/dev/null || true; fi
+          ;;
+      esac
+    fi
+  fi
+  rm -f "$streamfile".capture* 2>/dev/null || true
+}
+
+# Own one capture session in a background subshell. Opening the FIFO for writing blocks until a
+# listener opens it; the same descriptor is then handed to pw-record, so a listener that closes
+# before recording starts is detected by a zero-sample probe (broken pipe) instead of leaving a
+# pw-record blocked in open. The bridge writes the source name to capgo when ready; the
+# subshell then runs pw-record into the already-open fd and records its exit status.
+start_capture_waiter() {
+  [ "$capture_target_ok" = 1 ] || return 0
   (
-    trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; exit 0' INT TERM
-    pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - > "$capturefifo" 2>>"$caperr" &
-    child=$!
-    wait "$child"
-    rc=$?
-    printf '%s\n' "$rc" > "$capexit"
+    child=""
+    trap 'kill "$child" 2>/dev/null || true; rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true; exit 0' TERM INT
+    printf '%s\n' "$$" > "$cap_pid_file" 2>/dev/null || true
+    exec 3>"$capturefifo" || { rm -f "$cap_pid_file" 2>/dev/null || true; exit 0; }
+    : > "$capreq" 2>/dev/null || {
+      exec 3>&-
+      rm -f "$cap_pid_file" 2>/dev/null || true
+      exit 0
+    }
+    # One descriptor, one session: reissue the recording while the bridge asks for a retry
+    # (capgo returns) and the listener is still attached.
+    while :; do
+      while [ ! -f "$capgo" ]; do
+        # One s16le silence sample every 0.1 s while waiting: harmless to a live listener and
+        # the only way a writer can learn that the last reader has closed.
+        if ! ( printf '\000\000' >&3 ) 2>/dev/null; then
+          rm -f "$capreq" "$cap_pid_file" 2>/dev/null || true
+          exec 3>&-
+          exit 0
+        fi
+        sleep 0.1 2>/dev/null || true
+      done
+      IFS= read -r src_name < "$capgo" 2>/dev/null || src_name=""
+      rm -f "$capgo" 2>/dev/null || true
+      if [ -z "$src_name" ]; then
+        rm -f "$capreq" "$cap_pid_file" 2>/dev/null || true
+        exec 3>&-
+        exit 0
+      fi
+      pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - >&3 2>>"$caperr" &
+      child=$!
+      wait "$child"
+      rc=$?
+      child=""
+      printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
+      if [ "$rc" = 141 ]; then
+        exec 3>&-
+        rm -f "$cap_pid_file" 2>/dev/null || true
+        exit 0
+      fi
+    done
   ) &
   cap_pid=$!
-  cap_src_id="$src_id"
 }
 
 # Own the speaker capture path. A listener opening the capture FIFO starts a session: switch
@@ -222,103 +300,121 @@ manage_capture() {
   fi
   if [ ! -f "$capreq" ]; then
     if [ -n "$cap_pid" ]; then
-      kill "$cap_pid" 2>/dev/null || true
-      wait "$cap_pid" 2>/dev/null || true
-      cap_pid=""
-    fi
-    rm -f "$capexit" "$caperr" 2>/dev/null || true
-    cap_src_id=""
-    cap_just_started=0
-    if [ "$switched_profile" = 1 ]; then
-      if [ -n "$card" ] && pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
-        switched_profile=0
-        echo "audio: capture profile restored to $playback_profile"
-      else
-        echo "audio: capture profile restore failed; retrying"
+      if [ -f "$capexit" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
+        wait "$cap_pid" 2>/dev/null || true
+        cap_pid=""
+        cap_started=0
+        cap_just_started=0
+        cap_src_id=""
+        rm -f "$capexit" "$caperr" "$capgo" 2>/dev/null || true
       fi
     fi
-    if [ -z "$cap_waiter" ]; then
+    restore_playback_profile || true
+    if [ -z "$cap_pid" ]; then
       start_capture_waiter
     fi
     st_capture_error=""
     return 0
   fi
-  if [ "$switched_profile" != 1 ]; then
-    if [ -z "$card" ] || ! pactl set-card-profile "$card" "$capture_profile" 2>/dev/null; then
-      st_capture_error="profile_switch_failed"
+  if [ -z "$cap_pid" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
+    if [ -n "$cap_pid" ]; then wait "$cap_pid" 2>/dev/null || true; fi
+    cap_pid=""
+    cap_started=0
+    cap_just_started=0
+    cap_src_id=""
+    rm -f "$capreq" "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    start_capture_waiter
+    line=$(capture_source)
+    if [ -n "$line" ]; then st_capture_device="${line%% *}"; fi
+    return 0
+  fi
+  if [ -f "$capexit" ]; then
+    rc=$(cat "$capexit" 2>/dev/null)
+    st_capture_device="$cap_src_id"
+    if [ "$rc" = 141 ] || grep -Eiq 'broken pipe|EPIPE' "$caperr" 2>/dev/null; then
+      wait "$cap_pid" 2>/dev/null || true
+      cap_pid=""
+      cap_started=0
+      cap_just_started=0
+      cap_src_id=""
+      echo "audio: capture listener disconnected; restoring playback profile"
+      rm -f "$capreq" "$capgo" 2>/dev/null || true
+      restore_playback_profile || true
+      rm -f "$capexit" "$caperr" 2>/dev/null || true
+      st_capture_error=""
       return 0
     fi
-    switched_profile=1
-    echo "audio: capture profile $capture_profile selected"
+    if [ -s "$caperr" ]; then
+      echo "audio: capture pipeline stopped; retrying"
+    fi
+    cap_started=0
+    cap_just_started=0
+    st_capture_error="capture_failed"
+    # The waiter still holds the open FIFO, so the listener stays attached; the next tick
+    # reissues the recording on the same descriptor rather than restoring playback underneath.
+    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    return 0
+  fi
+  if [ "$cap_started" != 1 ]; then
+    if [ "$switched_profile" != 1 ]; then
+      if [ -z "$card" ] || ! pactl set-card-profile "$card" "$capture_profile" 2>/dev/null; then
+        st_capture_error="profile_switch_failed"
+        return 0
+      fi
+      switched_profile=1
+      echo "audio: capture profile $capture_profile selected"
+    fi
+    line=$(capture_source)
+    if [ -z "$line" ]; then
+      st_capture_error="no_capture_source"
+      return 0
+    fi
+    src_id=${line%% *}
+    src_name=${line#* }
+    st_capture_device="$src_id"
+    cap_src_id="$src_id"
+    if ! printf '%s\n' "$src_name" > "${capgo}.tmp" 2>/dev/null ||
+      ! mv "${capgo}.tmp" "$capgo" 2>/dev/null; then
+      rm -f "${capgo}.tmp" 2>/dev/null || true
+      st_capture_error="capture_failed"
+      return 0
+    fi
+    cap_started=1
+    cap_just_started=1
+    st_capture_flowing=0
+    return 0
   fi
   line=$(capture_source)
   if [ -z "$line" ]; then
-    if [ -n "$cap_pid" ]; then
-      kill "$cap_pid" 2>/dev/null || true
-      wait "$cap_pid" 2>/dev/null || true
-      cap_pid=""
-    fi
-    rm -f "$capexit" "$caperr" 2>/dev/null || true
-    cap_src_id=""
+    st_capture_device="$cap_src_id"
+    kill "$cap_pid" 2>/dev/null || true
+    wait "$cap_pid" 2>/dev/null || true
+    cap_pid=""
+    cap_started=0
     cap_just_started=0
+    cap_src_id=""
+    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
     st_capture_error="no_capture_source"
     return 0
   fi
   src_id=${line%% *}
-  src_name=${line#* }
-  st_capture_device="$src_id"
-  if [ -n "$cap_pid" ]; then
-    if [ -f "$capexit" ]; then
-      rc=$(cat "$capexit" 2>/dev/null)
-      wait "$cap_pid" 2>/dev/null || true
-      cap_pid=""
-      cap_src_id=""
-      cap_just_started=0
-      if [ "$rc" = 141 ] || grep -Eiq 'broken pipe|EPIPE' "$caperr" 2>/dev/null; then
-        echo "audio: capture listener disconnected; restoring playback profile"
-        rm -f "$capreq" 2>/dev/null || true
-        if [ -n "$cap_waiter" ]; then
-          kill "$cap_waiter" 2>/dev/null || true
-          wait "$cap_waiter" 2>/dev/null || true
-          cap_waiter=""
-        fi
-        if [ -n "$card" ] && pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
-          switched_profile=0
-          echo "audio: capture profile restored to $playback_profile"
-        fi
-        rm -f "$capexit" "$caperr" 2>/dev/null || true
-        st_capture_error=""
-        return 0
-      fi
-      if [ -s "$caperr" ]; then
-        echo "audio: capture pipeline stopped; retrying"
-      fi
-      st_capture_error="capture_failed"
-      rm -f "$capexit" "$caperr" 2>/dev/null || true
-      return 0
-    fi
-    if [ "$cap_src_id" != "$src_id" ]; then
-      kill "$cap_pid" 2>/dev/null || true
-      wait "$cap_pid" 2>/dev/null || true
-      cap_pid=""
-      cap_src_id=""
-      cap_just_started=0
-      rm -f "$capexit" "$caperr" 2>/dev/null || true
-      return 0
-    fi
-    if [ "$cap_just_started" = 1 ]; then
-      cap_just_started=0
-      st_capture_flowing=0
-      st_capture_error=""
-      return 0
-    fi
-    st_capture_flowing=1
-    st_capture_error=""
+  st_capture_device="$cap_src_id"
+  if [ "$cap_src_id" != "$src_id" ]; then
+    kill "$cap_pid" 2>/dev/null || true
+    wait "$cap_pid" 2>/dev/null || true
+    cap_pid=""
+    cap_started=0
+    cap_just_started=0
+    cap_src_id=""
+    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
     return 0
   fi
-  start_capture "$src_id" "$src_name"
-  cap_just_started=1
-  st_capture_flowing=0
+  if [ "$cap_just_started" = 1 ]; then
+    cap_just_started=0
+    st_capture_flowing=0
+    return 0
+  fi
+  st_capture_flowing=1
   st_capture_error=""
   return 0
 }
@@ -421,6 +517,9 @@ sync_volume() {
 # the speaker sink vanish and return under a new id, without pw-play exiting.
 applied_sink_id=""
 applied_volume=""
+# A previous bridge killed with SIGKILL may have left a capture subshell and its pw-record
+# behind; reap that process before taking over the FIFO and card.
+reap_orphan_capture
 while :; do
   sink=""
   sink_id=""
