@@ -17,6 +17,8 @@ const Fixture = struct {
     old_alive: []const u8,
     pw_live: []const u8,
     after_profile: []const u8,
+    after_stream: []const u8,
+    after_pw_live: []const u8,
 };
 
 const fake_pactl =
@@ -122,6 +124,14 @@ const fake_pw_record =
     \\  echo "capture source failed" >&2
     \\  exit 1
     \\fi
+    \\if [ "${FAKE_PW_RECORD_STUBBORN:-0}" = 1 ]; then
+    \\  # Like pw-record seen live: keep running after the FIFO reader closes.
+    \\  trap '' PIPE
+    \\  while :; do
+    \\    printf 'ROOMSPEECH' 2>/dev/null || true
+    \\    /bin/sleep 0.02 </dev/null >/dev/null 2>&1
+    \\  done
+    \\fi
     \\while :; do
     \\  printf 'ROOMSPEECH'
     \\  /bin/sleep 0.02 </dev/null >/dev/null 2>&1
@@ -207,6 +217,7 @@ const Options = struct {
     no_source: bool = false,
     card_profile_unreadable: bool = false,
     mid_close: bool = false,
+    pw_record_stubborn: bool = false,
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -268,6 +279,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_PROFILE_FILE", profile_file);
     try env.put("FAKE_PW_RECORD_PID_FILE", try std.fmt.allocPrint(arena, "{s}/pw-record-pids", .{root}));
     try env.put("FAKE_PW_RECORD_FAIL", if (opts.capture_fail) "1" else "0");
+    try env.put("FAKE_PW_RECORD_STUBBORN", if (opts.pw_record_stubborn) "1" else "0");
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
     if (opts.restart_change) |text| {
@@ -403,6 +415,15 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\  i=$((i+1))
                 \\done
                 \\cat "$FAKE_PROFILE_FILE" 2>/dev/null > "$GBT_STREAM_STATUS.after-profile"
+                \\cat "$GBT_STREAM_STATUS" 2>/dev/null > "$GBT_STREAM_STATUS.after-stream"
+                \\n=0
+                \\while read -r pid; do
+                \\  [ -n "$pid" ] || continue
+                \\  st=""
+                \\  [ -r "/proc/$pid/stat" ] && read -r _ _ st _ < "/proc/$pid/stat" 2>/dev/null
+                \\  [ -n "$st" ] && [ "$st" != Z ] && n=$((n+1))
+                \\done < "$FAKE_PW_RECORD_PID_FILE" 2>/dev/null
+                \\printf '%s\n' "$n" > "$GBT_STREAM_STATUS.after-pw-live"
                 \\kill -TERM "$p" 2>/dev/null
                 \\wait "$p"
                 \\exit $?
@@ -447,6 +468,8 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .old_alive = tmp.dir.readFileAlloc(io, "stream-status.old-alive", arena, .limited(1 << 20)) catch "",
         .pw_live = tmp.dir.readFileAlloc(io, "stream-status.pw-live", arena, .limited(1 << 20)) catch "",
         .after_profile = tmp.dir.readFileAlloc(io, "stream-status.after-profile", arena, .limited(1 << 20)) catch "",
+        .after_stream = tmp.dir.readFileAlloc(io, "stream-status.after-stream", arena, .limited(1 << 20)) catch "",
+        .after_pw_live = tmp.dir.readFileAlloc(io, "stream-status.after-pw-live", arena, .limited(1 << 20)) catch "",
     };
 }
 
@@ -851,6 +874,26 @@ test "capture listener closing mid-capture restores playback with unreadable car
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+}
+
+test "capture listener closing mid-capture stops a recorder that ignores EPIPE and restores playback" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .mid_close = true,
+        .pw_record_stubborn = true,
+        .link_word = "connected\n",
+    });
+    const st = try parseStream(arena, f.after_stream);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
+    try std.testing.expectEqualStrings("0\n", f.after_pw_live);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(std.mem.find(u8, f.out, "capture listener disconnected; restoring playback profile") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
 }
 
 test "kill -9 restart tries once to restore an unreadable card profile" {

@@ -252,10 +252,11 @@ reap_orphan_capture() {
 }
 
 # Own one capture session in a background subshell. Opening the FIFO for writing blocks until a
-# listener opens it; the same descriptor is then handed to pw-record, so a listener that closes
-# before recording starts is detected by a zero-sample probe (broken pipe) instead of leaving a
-# pw-record blocked in open. The bridge writes the source name to capgo when ready; the
-# subshell then runs pw-record into the already-open fd and records its exit status.
+# listener opens it; the same descriptor is then handed to pw-record. Writing one silence sample
+# to the already-open fd before recording starts and periodically while pw-record runs detects a
+# listener that closed (broken pipe) even when the recorder itself ignores EPIPE, so the waiter
+# kills the recorder instead of waiting forever. The bridge writes the source name to capgo when
+# ready; the subshell then runs pw-record into the already-open fd and records its exit status.
 start_capture_waiter() {
   [ "$capture_target_ok" = 1 ] || return 0
   (
@@ -289,9 +290,21 @@ start_capture_waiter() {
       fi
       pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - >&3 2>>"$caperr" &
       child=$!
+      listener_gone=0
+      while kill -0 "$child" 2>/dev/null; do
+        sleep 0.1 2>/dev/null || true
+        # A zero-sample probe in a subshell: SIGPIPE only reaches the subshell, and a closed
+        # reader is seen even when pw-record itself keeps running despite EPIPE.
+        if ! ( printf '\000\000' >&3 ) 2>/dev/null; then
+          listener_gone=1
+          kill "$child" 2>/dev/null || true
+          break
+        fi
+      done
       wait "$child"
       rc=$?
       child=""
+      [ "$listener_gone" = 1 ] && rc=141
       printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
       if [ "$rc" = 141 ]; then
         exec 3>&-
@@ -336,19 +349,6 @@ manage_capture() {
     st_capture_error=""
     return 0
   fi
-  if [ -z "$cap_pid" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
-    if [ -n "$cap_pid" ]; then wait "$cap_pid" 2>/dev/null || true; fi
-    cap_pid=""
-    cap_started=0
-    cap_just_started=0
-    cap_src_id=""
-    blind_restore_done=0
-    rm -f "$capreq" "$capgo" "$capexit" "$caperr" 2>/dev/null || true
-    start_capture_waiter
-    line=$(capture_source)
-    if [ -n "$line" ]; then st_capture_device="${line%% *}"; fi
-    return 0
-  fi
   if [ -f "$capexit" ]; then
     rc=$(cat "$capexit" 2>/dev/null)
     st_capture_device="$cap_src_id"
@@ -375,6 +375,19 @@ manage_capture() {
     # The waiter still holds the open FIFO, so the listener stays attached; the next tick
     # reissues the recording on the same descriptor rather than restoring playback underneath.
     rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    return 0
+  fi
+  if [ -z "$cap_pid" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
+    if [ -n "$cap_pid" ]; then wait "$cap_pid" 2>/dev/null || true; fi
+    cap_pid=""
+    cap_started=0
+    cap_just_started=0
+    cap_src_id=""
+    blind_restore_done=0
+    rm -f "$capreq" "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    start_capture_waiter
+    line=$(capture_source)
+    if [ -n "$line" ]; then st_capture_device="${line%% *}"; fi
     return 0
   fi
   if [ "$cap_started" != 1 ]; then
