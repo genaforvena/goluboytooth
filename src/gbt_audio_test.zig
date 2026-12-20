@@ -24,22 +24,24 @@ const fake_pactl =
     \\printf '%s\n' "$*" >> "$FAKE_LOG"
     \\case "$1" in
     \\  set-card-profile)
+    \\    # pactl entity names are case-sensitive: a lower-case name fails.
+    \\    [ "$2" = bluez_card.AA_BB_CC_DD_EE_FF ] || exit 1
     \\    [ -n "${FAKE_PROFILE_FILE:-}" ] && printf '%s\n' "$3" > "$FAKE_PROFILE_FILE"
     \\    ;;
     \\  list)
     \\    if [ "$2" = cards ]; then
     \\      if [ "${FAKE_CARD_PROFILE_UNREADABLE:-0}" = 1 ]; then
-    \\        printf 'Card #70002\n    Name: bluez_card.aa_bb_cc_dd_ee_ff\n'
+    \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n'
     \\        exit 0
     \\      fi
     \\      prof=a2dp-sink
     \\      [ -n "${FAKE_PROFILE_FILE:-}" ] && [ -f "$FAKE_PROFILE_FILE" ] && prof=$(cat "$FAKE_PROFILE_FILE")
-    \\      printf 'Card #70002\n    Name: bluez_card.aa_bb_cc_dd_ee_ff\n    Active Profile: %s\n' "$prof"
+    \\      printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Active Profile: %s\n' "$prof"
     \\      exit 0
     \\    fi
     \\    case "$2 $3" in
     \\      "short cards")
-    \\        printf '70002 bluez_card.aa_bb_cc_dd_ee_ff module-bluez5-device.c\n'
+    \\        printf '70002 bluez_card.AA_BB_CC_DD_EE_FF module-bluez5-device.c\n'
     \\        ;;
     \\      "short sources")
     \\        if [ "${FAKE_NO_SOURCE:-0}" != 1 ] && [ -n "${FAKE_PROFILE_FILE:-}" ] &&
@@ -717,9 +719,9 @@ test "capture listener receives room audio and status publishes the capture targ
     try std.testing.expect(std.mem.endsWith(u8, st.capture_target.?, "capture.fifo"));
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
-    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc") != null);
     try std.testing.expect(std.mem.find(u8, f.log, "pw-record --target=bluez_input.aa_bb_cc_dd_ee_ff.1 --rate 16000 --channels 1 --format s16 -") != null);
-    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expectEqualStrings("", f.stray);
 }
@@ -829,7 +831,7 @@ test "capture profile restore tries once when the card profile is unreadable" {
         .stop_after_ticks = 4,
     });
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile"));
-    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink") != null);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restored"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
 }
@@ -845,8 +847,8 @@ test "capture listener closing mid-capture restores playback with unreadable car
         .link_word = "connected\n",
     });
     try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc"));
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }
@@ -864,8 +866,8 @@ test "kill -9 restart tries once to restore an unreadable card profile" {
     const st = try parseStream(arena, f.stream);
     try std.testing.expectEqualStrings("1\n", f.old_dead);
     try std.testing.expectEqualStrings("0\n", f.pw_live);
-    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink"));
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
     try std.testing.expect(!st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);

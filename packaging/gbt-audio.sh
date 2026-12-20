@@ -71,7 +71,9 @@ st_error=""
 rawaddr=$(tr -d '\n' < "$devices" 2>/dev/null |
   sed -n 's/.*"address"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
 want=$(printf '%s' "$rawaddr" | tr 'A-F' 'a-f' | tr -d ':-_')
-[ -n "$rawaddr" ] && card="bluez_card.$(printf '%s' "$rawaddr" | tr 'A-F' 'a-f' | tr ':-' '_')"
+# BlueZ names the pactl card and its source in uppercase hex (bluez_card.AA_BB_CC_DD_EE_FF);
+# set-card-profile is case-sensitive, so keep that exact form.
+[ -n "$rawaddr" ] && card="bluez_card.$(printf '%s' "$rawaddr" | tr 'a-f' 'A-F' | tr ':-' '_')"
 # The listener target is a stable named pipe. Opening it for reading starts a capture
 # session on the speaker's HFP source; closing it restores the A2DP playback profile.
 mkdir -p "$(dirname "$capturefifo")" 2>/dev/null || true
@@ -184,7 +186,7 @@ capture_source() {
 card_profile() {
   [ -n "$card" ] || return 0
   pactl list cards 2>/dev/null | awk -v c="$card" '
-    index($0, "Name: " c) > 0 { found = 1 }
+    index(tolower($0), "name: " tolower(c)) > 0 { found = 1 }
     found && /Active Profile:/ {
       sub(/^[ \t]*Active Profile:[ \t]*/, "")
       sub(/[ \t\r]*$/, "")
