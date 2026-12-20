@@ -42,19 +42,17 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 21:41:12Z). The loop restored after each of the three gaps. Checked 2026-12-20 14:00Z:
 `~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (14:00:06Z),
 `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the persisted
-desired volume), the card's active profile was
-`a2dp-sink`, and the hub's default sink was unchanged. A bounded HFP profile probe at
-2026-12-19 23:35Z confirmed the silent capture source and that `gbt-audio` relinks the stream
-back to the speaker sink after returning to `a2dp-sink`; the capture gap still hides the link's
-earlier history.
-Checked again 2026-12-20 22:06Z: `link-status` was fresh and `connected`, and `stream-status`
-reported `linked` and `flowing` on the speaker sink at volume 50 (the persisted desired volume in
-`~/.config/goluboytooth/volume`, so it was changed again since 17:16Z, which saw 40), with
-`capture_flowing` true. The card was on `headset-head-unit-msbc` because a capture listener
-attached to `capture.fifo` is open (not owned by this checkout). Listeners come and go: the bridge
-logs each close with `capture listener disconnected; restoring playback profile` and the
-`a2dp-sink` restore that follows. Playback during capture uses the mono HFP output sink; the hub's
-default sink was unchanged.
+desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink was
+unchanged. Checked again 2026-12-20 22:06Z: `link-status` was fresh and `connected`, `stream-status`
+was `linked` and `flowing` on the speaker sink at volume 50 (the persisted desired volume, so it
+changed since 14:00Z), `capture_flowing` was true, and the default sink was still unchanged. The
+card was on `headset-head-unit-msbc` because a capture listener attached to `capture.fifo` was open
+(not owned by this checkout); listeners come and go, and the bridge logs each close with `capture
+listener disconnected; restoring playback profile` and the `a2dp-sink` restore that follows.
+Playback during capture uses the mono HFP output sink. A bounded HFP profile probe at 2026-12-19
+23:35Z confirmed the silent capture source and that `gbt-audio` relinks the stream back to the
+speaker sink after returning to `a2dp-sink`; the capture gap still hides the link's earlier
+history.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.
