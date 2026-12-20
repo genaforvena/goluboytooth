@@ -11,8 +11,9 @@ killed, reset or switched off, and the system comes back without a human.
 microphone. Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub
 with `netaudio send` while `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4
 verified; the Note3 is only its fallback). **Milestone 1** is the Bose as both Mishe's mouth and
-ears: row 4.5 is `landed` in [Acceptance](docs/acceptance.md) but not accepted by the breaker
-after repeated attacks. The bridge-owned FIFO capture target
+ears: row 4.5 is marked `landed` in [Acceptance](docs/acceptance.md), but the breaker returned it to
+`todo` after repeated attacks and has not confirmed the latest fix, so it is not accepted. The
+bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`. The attacks found a
