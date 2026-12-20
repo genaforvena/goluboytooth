@@ -23,6 +23,11 @@ bytes on disk:
   is attended: it parks on the ordinary ignored bound instead.
 - ignored: a RED or UNKNOWN reading unchanged for longer than ``max(2 * max_age,
   1800)`` — no wake, outcome or state change inside the bound.
+- external-mirror: a reading whose ``source`` is the fleet budget mirror and whose
+  registration has no subscriber and no reoffer. No local disposition on it can be
+  served (``_recheck_servable`` is false), so an unchanged reading is reported in
+  the notes and ``budget-window-care`` rather than as ``ignored`` forever on a human
+  account quota. Producer cadence is still judged by stale and unmeasured.
 - unheard: a signal file on disk with no registry entry — nobody subscribes. Reported
   in the detail, never a RED cause by itself (legacy names age out as files).
 - failing-producer: a failed ``gbt-producer-*`` user unit (systemctl --user
@@ -290,6 +295,25 @@ def _inactive_known_disposition(home: Path, repo: Path, name: str, now: float, o
     return None
 
 
+MIRROR_SOURCE = "fleet-budget"
+
+
+def _external_mirror(entry, reading) -> bool:
+    """An unowned, unserveable reading mirrored from the fleet budget producer.
+
+    fleet_budget._mirror_signal registers mirrored budget signals with subscribers=()
+    and no reoffer, so a known disposition on them is itself an unserveable finding.
+    Their liveness is still judged by the stale and unmeasured branches, and the
+    budget-window-care line reports the value; an unchanged RED is the human
+    account's quota, not an unanswered local finding.
+    """
+    if not isinstance(entry, dict) or not isinstance(reading, dict):
+        return False
+    if reading.get("source") != MIRROR_SOURCE or "reoffer" in entry:
+        return False
+    return not any(isinstance(role, str) and role for role in entry.get("subscribers", ()))
+
+
 def _recheck_servable(entry) -> bool:
     """Can ``yielding.settle`` arm this signal's known-disposition recheck wake?
 
@@ -422,7 +446,8 @@ def run(home: Path, now: float, *, repo: Path | None = None,
             # healthy data, not an alert, whatever its text says.
             bound = max(RESPONSE_MULT * max_age, RESPONSE_MIN)
             owners = [o for o in entry.get("subscribers", []) if isinstance(o, str)]
-            if value == "RED" and now - observed_at > UNATTENDED_S:
+            external = _external_mirror(entry, reading)
+            if value == "RED" and not external and now - observed_at > UNATTENDED_S:
                 # owner request: a RED nobody's wake has crossed since it turned is
                 # unattended, whatever its age — the parked/ignored bound below is for
                 # REDs a subscriber has already had the chance to see.
@@ -456,6 +481,11 @@ def run(home: Path, now: float, *, repo: Path | None = None,
                                       f"registration needs a reoffer and a subscriber "
                                       f"(yielding.py:220)")
                         identities.append(f"unserveable:{name}:{answer.get('owner')}")
+                    continue
+                if external:
+                    counts["notes"].append(f"{name}: {value or state} unchanged "
+                                           f"{(now - observed_at) / 3600:.1f} h "
+                                           "(mirrored by fleet-budget, no local responder)")
                     continue
                 counts["ignored"] += 1
                 cause = (f"ignored: {name} reading {value or state} unchanged "
