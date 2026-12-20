@@ -318,9 +318,11 @@ start_capture_waiter() {
       exit 0
     }
     # Reader presence without writing to the FIFO: O_WRONLY|O_NONBLOCK open succeeds while a
-    # reader is attached and returns ENXIO once the last reader has closed.
+    # reader is attached and returns ENXIO once the last reader has closed. count=1 reads only
+    # /dev/null (zero bytes) so dd opens the output; count=0 lets newer dd skip the open and
+    # report success with no reader attached.
     listener_present() {
-      dd if=/dev/null of="$capturefifo" oflag=nonblock count=0 2>/dev/null
+      dd if=/dev/null of="$capturefifo" oflag=nonblock bs=1 count=1 2>/dev/null
     }
     # One descriptor, one session: reissue the recording while the bridge asks for a retry
     # (capgo returns) and the listener is still attached.
