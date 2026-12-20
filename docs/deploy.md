@@ -36,7 +36,7 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
   `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
   playback keeps moving back to the speaker sink. `stream-status` carries `capture_device`,
-  `capture_target`, `capture_flowing` and `capture_error` (see the Hub section above).
+  `capture_target`, `capture_flowing` and `capture_error` (see the Hub section below).
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
