@@ -72,9 +72,11 @@ keeps the stream on the speaker sink across the profile change and reconnect, so
 never left unplayable. The bridge keeps the FIFO write descriptor open from listener open to
 recording start and probes it for a vanished reader, so a listener that closes early is never
 reported flowing. On startup it reaps a capture process left by a killed bridge (pidfile
-`<stream-status>.capture.pid`) and, whenever no listener is attached, restores `a2dp-sink` from
-the card's observed active profile, so `kill -9` during a capture does not leave the speaker
-stuck on the capture profile. Read it on the hub with, for example,
+`<stream-status>.capture.pid` records the capture waiter's own PID, not the bridge exit's; the
+waiter kills its `pw-record` child on TERM) and, whenever no listener is attached, restores
+`a2dp-sink` from the card's observed active profile, so `kill -9` during a capture does not
+leave the speaker stuck on the capture profile. An unreadable active profile is treated as
+UNKNOWN and skipped rather than retried as a wrong profile. Read it on the hub with, for example,
 `cat ~/.config/goluboytooth/capture.fifo > room.raw` (one listener; the pipe is not broadcast).
 The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
 `bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be

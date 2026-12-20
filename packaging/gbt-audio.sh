@@ -197,6 +197,9 @@ card_profile() {
 restore_playback_profile() {
   [ -n "$card" ] || { switched_profile=0; return 0; }
   cur=$(card_profile)
+  # A failed or unsupported read is UNKNOWN, not evidence of the wrong profile:
+  # skip the restore instead of issuing set-card-profile on every monitor tick.
+  [ -n "$cur" ] || return 0
   if [ "$cur" = "$playback_profile" ]; then
     switched_profile=0
     return 0
@@ -243,8 +246,7 @@ start_capture_waiter() {
   [ "$capture_target_ok" = 1 ] || return 0
   (
     child=""
-    trap 'kill "$child" 2>/dev/null || true; rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true; exit 0' TERM INT
-    printf '%s\n' "$$" > "$cap_pid_file" 2>/dev/null || true
+    trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi; rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true; exit 0' TERM INT
     exec 3>"$capturefifo" || { rm -f "$cap_pid_file" 2>/dev/null || true; exit 0; }
     : > "$capreq" 2>/dev/null || {
       exec 3>&-
@@ -285,6 +287,9 @@ start_capture_waiter() {
     done
   ) &
   cap_pid=$!
+  # In POSIX sh `$$` inside ( ) is still the bridge PID; record the child pid the parent
+  # just spawned so a restart reaps the waiter and its pw-record, never itself.
+  printf '%s\n' "$cap_pid" > "$cap_pid_file" 2>/dev/null || true
 }
 
 # Own the speaker capture path. A listener opening the capture FIFO starts a session: switch

@@ -13,6 +13,9 @@ const Fixture = struct {
     stray: []const u8,
     profile: []const u8,
     old_dead: []const u8,
+    old_subshell: []const u8,
+    old_alive: []const u8,
+    pw_live: []const u8,
 };
 
 const fake_pactl =
@@ -24,6 +27,10 @@ const fake_pactl =
     \\    ;;
     \\  list)
     \\    if [ "$2" = cards ]; then
+    \\      if [ "${FAKE_CARD_PROFILE_UNREADABLE:-0}" = 1 ]; then
+    \\        printf 'Card #70002\n    Name: bluez_card.aa_bb_cc_dd_ee_ff\n'
+    \\        exit 0
+    \\      fi
     \\      prof=a2dp-sink
     \\      [ -n "${FAKE_PROFILE_FILE:-}" ] && [ -f "$FAKE_PROFILE_FILE" ] && prof=$(cat "$FAKE_PROFILE_FILE")
     \\      printf 'Card #70002\n    Name: bluez_card.aa_bb_cc_dd_ee_ff\n    Active Profile: %s\n' "$prof"
@@ -106,6 +113,7 @@ const fake_pw_play =
 
 const fake_pw_record =
     \\#!/bin/sh
+    \\printf '%s\n' "$$" >> "${FAKE_PW_RECORD_PID_FILE:-/dev/null}"
     \\printf 'pw-record %s\n' "$*" >> "$FAKE_LOG"
     \\if [ "${FAKE_PW_RECORD_FAIL:-0}" = 1 ]; then
     \\  echo "capture source failed" >&2
@@ -194,6 +202,7 @@ const Options = struct {
     crash_restart: bool = false,
     capture_fail: bool = false,
     no_source: bool = false,
+    card_profile_unreadable: bool = false,
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -253,8 +262,10 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("GBT_CAPTURE_FIFO", capture_fifo);
     try env.put("FAKE_LISTENER_OUT", listener_out);
     try env.put("FAKE_PROFILE_FILE", profile_file);
+    try env.put("FAKE_PW_RECORD_PID_FILE", try std.fmt.allocPrint(arena, "{s}/pw-record-pids", .{root}));
     try env.put("FAKE_PW_RECORD_FAIL", if (opts.capture_fail) "1" else "0");
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
+    try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
     if (opts.restart_change) |text| {
         try env.put("FAKE_RESTART_VOLUME", text);
         try env.put("FAKE_RESTART_COUNT", restart_count);
@@ -304,6 +315,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .argv = &.{
                 "/bin/sh", "-c",
                 \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; exec cat "$GBT_CAPTURE_FIFO" > "$FAKE_LISTENER_OUT" ) & r=$!
+                \\alive() { kill -0 "$1" 2>/dev/null || return 1; read -r _ _ st _ < "/proc/$1/stat" 2>/dev/null || return 0; [ "$st" != Z ]; }
                 \\/bin/sh packaging/gbt-audio.sh & p1=$!
                 \\i=0
                 \\while ! grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" 2>/dev/null; do
@@ -311,19 +323,24 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\  i=$((i+1))
                 \\  [ "$i" -ge 100 ] && break
                 \\done
+                \\while [ ! -s "$FAKE_PW_RECORD_PID_FILE" ] && [ "$i" -lt 200 ]; do /bin/sleep 0.05; i=$((i+1)); done
                 \\old=$(cat "$GBT_STREAM_STATUS.capture.pid" 2>/dev/null)
+                \\old_pw=$(tail -n 1 "$FAKE_PW_RECORD_PID_FILE" 2>/dev/null)
+                \\if [ -n "$old" ] && [ "$old" != "$p1" ]; then printf '1\n' > "$GBT_STREAM_STATUS.old-subshell"; else printf '0\n' > "$GBT_STREAM_STATUS.old-subshell"; fi
                 \\kill -9 "$p1" 2>/dev/null
                 \\wait "$p1" 2>/dev/null
+                \\if alive "$old" && alive "$old_pw"; then printf '1\n' > "$GBT_STREAM_STATUS.old-alive"; else printf '0\n' > "$GBT_STREAM_STATUS.old-alive"; fi
                 \\rm -f "$FAKE_STATE"
                 \\# Keep the old listener open while the next bridge starts so it must reap the old capture.
                 \\/bin/sh packaging/gbt-audio.sh & p2=$!
                 \\i=0
-                \\while [ "$(cat "$GBT_STREAM_STATUS.capture.pid" 2>/dev/null)" = "$old" ] && [ "$i" -lt 100 ]; do
+                \\while { [ ! -s "$GBT_STREAM_STATUS.capture.pid" ] || [ "$(cat "$GBT_STREAM_STATUS.capture.pid" 2>/dev/null)" = "$old" ]; } && [ "$i" -lt 100 ]; do
                 \\  /bin/sleep 0.05
                 \\  i=$((i+1))
                 \\done
-                \\/bin/sleep 0.5
-                \\if kill -0 "$old" 2>/dev/null; then printf '0\n' > "$GBT_STREAM_STATUS.old-dead"; else printf '1\n' > "$GBT_STREAM_STATUS.old-dead"; fi
+                \\i=0
+                \\while { alive "$old" || alive "$old_pw"; } && [ "$i" -lt 100 ]; do /bin/sleep 0.05; i=$((i+1)); done
+                \\if alive "$old" || alive "$old_pw"; then printf '0\n' > "$GBT_STREAM_STATUS.old-dead"; else printf '1\n' > "$GBT_STREAM_STATUS.old-dead"; fi
                 \\kill -9 "$r" 2>/dev/null
                 \\wait "$r" 2>/dev/null
                 \\i=0
@@ -337,7 +354,18 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\done
                 \\kill -TERM "$p2" 2>/dev/null
                 \\wait "$p2"
-                \\exit $?
+                \\rc=$?
+                \\live=0
+                \\i=0
+                \\while [ "$i" -lt 100 ]; do
+                \\  live=0
+                \\  while read -r pid; do [ -n "$pid" ] || continue; alive "$pid" && live=$((live+1)); done < "$FAKE_PW_RECORD_PID_FILE"
+                \\  [ "$live" -eq 0 ] && break
+                \\  /bin/sleep 0.05
+                \\  i=$((i+1))
+                \\done
+                \\printf '%s\n' "$live" > "$GBT_STREAM_STATUS.pw-live"
+                \\exit $rc
             },
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
@@ -384,6 +412,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .stray = stray,
         .profile = tmp.dir.readFileAlloc(io, "profile", arena, .limited(1 << 20)) catch "",
         .old_dead = tmp.dir.readFileAlloc(io, "stream-status.old-dead", arena, .limited(1 << 20)) catch "",
+        .old_subshell = tmp.dir.readFileAlloc(io, "stream-status.old-subshell", arena, .limited(1 << 20)) catch "",
+        .old_alive = tmp.dir.readFileAlloc(io, "stream-status.old-alive", arena, .limited(1 << 20)) catch "",
+        .pw_live = tmp.dir.readFileAlloc(io, "stream-status.pw-live", arena, .limited(1 << 20)) catch "",
     };
 }
 
@@ -744,7 +775,10 @@ test "kill -9 during capture then restart reaps the orphan and restores playback
         .link_word = "connected\n",
     });
     const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqualStrings("1\n", f.old_subshell);
+    try std.testing.expectEqualStrings("1\n", f.old_alive);
     try std.testing.expectEqualStrings("1\n", f.old_dead);
+    try std.testing.expectEqualStrings("0\n", f.pw_live);
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
     try std.testing.expect(!st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
@@ -752,4 +786,19 @@ test "kill -9 during capture then restart reaps the orphan and restores playback
     try std.testing.expectEqualStrings("3735", st.stream_sink.?);
     try std.testing.expect(st.linked);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
+}
+
+test "capture profile restore skips an unreadable card profile" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .card_profile_unreadable = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 4,
+    });
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile") == null);
+    try std.testing.expect(std.mem.find(u8, f.out, "capture profile restored") == null);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
 }
