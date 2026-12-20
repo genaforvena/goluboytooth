@@ -233,6 +233,12 @@ on the hub 2026-12-19, about 27 s). Copy it to the Windows box. That machine nev
 speaker and needs no Bluetooth setup; it sends raw s16le, 48000 Hz, stereo UDP to the hub's
 numeric LAN address on port 47990.
 
+**Sending from Windows does not work yet** (row 4.6 is `todo`). The readiness probe waits for the
+hub's reply with a timed UDP receive, which Zig 0.17.1's Windows I/O backend does not support
+(`error.ConcurrencyUnavailable`), so the reply is never read and the sender exits 1 with
+`netaudio: hub unreachable or route not ready (no reply within 5s)` even on a healthy route. The
+cross-build is checked; running the sender on Windows is not.
+
 From a `cmd.exe` window (not Windows PowerShell 5.1, whose native pipeline can corrupt binary
 data), play a file or capture through it:
 
@@ -248,10 +254,11 @@ virtual cable:
 ffmpeg -f dshow -i audio="Microphone" -f s16le -ar 48000 -ac 2 - | netaudio.exe send HUB_IP 47990
 ```
 
-The 5-second readiness probe and the five one-line stderr failures are the same as above. The
-cross-build and its PE32+ x86-64 console output are checked by the no-radio test
+The 5-second readiness probe and the five one-line stderr failures are the same as above, but see
+the warning above: on Windows the probe currently cannot succeed. The cross-build and its PE32+
+x86-64 console output are checked by the no-radio test
 `windows sender cross-builds to a PE32+ console executable`; playing from a real Windows machine
-is still unrecorded (owner exercise, row 4.6).
+is unrecorded (owner exercise, row 4.6).
 
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.
