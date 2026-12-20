@@ -112,9 +112,11 @@ finds the speaker's `bluez_input` source and runs
 pipe ends the capture process and restores the `a2dp-sink` profile; the normal playback monitor
 keeps the stream on the speaker sink across the profile change and reconnect, so the speaker is
 never left unplayable. The bridge keeps the FIFO write descriptor open from listener open to
-capture end and writes a silence sample to it before recording starts and every 0.1 s while
-`pw-record` runs; a broken pipe means the listener closed, so the waiter kills the recorder even
-when it ignores `EPIPE` itself, and a listener that closes early is never reported flowing. On
+capture end and probes for an attached reader with a zero-byte non-blocking open every 0.1 s
+(`dd oflag=nonblock`, which fails with `ENXIO` once the last reader closes), so no bytes are
+injected into the audio stream. When the reader is gone the waiter stops `pw-record` with TERM
+and escalates to KILL after one second even when the recorder ignores `EPIPE` or TERM, and a
+listener that closes early is never reported flowing. On
 startup it reaps a capture process left by a killed bridge (pidfile
 `<stream-status>.capture.pid` records the capture waiter's own PID, not the bridge exit's; the
 waiter kills its `pw-record` child on TERM) and, whenever no listener is attached, restores

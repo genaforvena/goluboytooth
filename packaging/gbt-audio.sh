@@ -252,29 +252,55 @@ reap_orphan_capture() {
 }
 
 # Own one capture session in a background subshell. Opening the FIFO for writing blocks until a
-# listener opens it; the same descriptor is then handed to pw-record. Writing one silence sample
-# to the already-open fd before recording starts and periodically while pw-record runs detects a
-# listener that closed (broken pipe) even when the recorder itself ignores EPIPE, so the waiter
-# kills the recorder instead of waiting forever. The bridge writes the source name to capgo when
-# ready; the subshell then runs pw-record into the already-open fd and records its exit status.
+# listener opens it; the same descriptor is then handed to pw-record. A vanished reader is
+# detected with a zero-byte non-blocking open of the FIFO (GNU dd oflag=nonblock fails with
+# ENXIO when no reader exists), so no probe bytes ever enter the audio stream. The waiter stops
+# the recorder with TERM and escalates to KILL after one second, records exit status 141 for a
+# closed listener, and runs pw-record into the already-open fd. The bridge writes the source
+# name to capgo when ready.
 start_capture_waiter() {
   [ "$capture_target_ok" = 1 ] || return 0
   (
     child=""
-    trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true; fi; rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true; exit 0' TERM INT
+    # Terminate a recorder and bound the wait: a recorder that ignores TERM must not wedge the
+    # waiter (and the bridge waiting on it) forever.
+    stop_child() {
+      p=$1
+      [ -n "$p" ] || return 0
+      kill "$p" 2>/dev/null || true
+      n=0
+      while kill -0 "$p" 2>/dev/null; do
+        [ "$n" -ge 10 ] && break
+        sleep 0.1 2>/dev/null || true
+        n=$((n + 1))
+      done
+      if kill -0 "$p" 2>/dev/null; then
+        kill -9 "$p" 2>/dev/null || true
+      fi
+      wait "$p" 2>/dev/null || true
+    }
+    on_term() {
+      if [ -n "$child" ]; then stop_child "$child"; fi
+      rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true
+      exit 0
+    }
+    trap 'on_term' TERM INT
     exec 3>"$capturefifo" || { rm -f "$cap_pid_file" 2>/dev/null || true; exit 0; }
     : > "$capreq" 2>/dev/null || {
       exec 3>&-
       rm -f "$cap_pid_file" 2>/dev/null || true
       exit 0
     }
+    # Reader presence without writing to the FIFO: O_WRONLY|O_NONBLOCK open succeeds while a
+    # reader is attached and returns ENXIO once the last reader has closed.
+    listener_present() {
+      dd if=/dev/null of="$capturefifo" oflag=nonblock count=0 2>/dev/null
+    }
     # One descriptor, one session: reissue the recording while the bridge asks for a retry
     # (capgo returns) and the listener is still attached.
     while :; do
       while [ ! -f "$capgo" ]; do
-        # One s16le silence sample every 0.1 s while waiting: harmless to a live listener and
-        # the only way a writer can learn that the last reader has closed.
-        if ! ( printf '\000\000' >&3 ) 2>/dev/null; then
+        if ! listener_present; then
           rm -f "$capreq" "$cap_pid_file" 2>/dev/null || true
           exec 3>&-
           exit 0
@@ -293,18 +319,19 @@ start_capture_waiter() {
       listener_gone=0
       while kill -0 "$child" 2>/dev/null; do
         sleep 0.1 2>/dev/null || true
-        # A zero-sample probe in a subshell: SIGPIPE only reaches the subshell, and a closed
-        # reader is seen even when pw-record itself keeps running despite EPIPE.
-        if ! ( printf '\000\000' >&3 ) 2>/dev/null; then
+        if ! listener_present; then
           listener_gone=1
-          kill "$child" 2>/dev/null || true
+          stop_child "$child"
           break
         fi
       done
-      wait "$child"
-      rc=$?
+      if [ "$listener_gone" = 1 ]; then
+        rc=141
+      else
+        wait "$child"
+        rc=$?
+      fi
       child=""
-      [ "$listener_gone" = 1 ] && rc=141
       printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
       if [ "$rc" = 141 ]; then
         exec 3>&-
