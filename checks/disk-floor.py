@@ -11,7 +11,7 @@ import shutil
 import sys
 
 DRIVE = "/mnt/mishe-scratch"
-SCRATCH = "/mnt/mishe-scratch/gbt"
+SCRATCH = "/mnt/mishe-scratch/goluboytooth"
 FLOOR_GIB = 50  # base model, checkpoints and adapters are tens of GiB; the 60 GiB line is watched by the host's own plants
 CAP_GIB = 15
 
