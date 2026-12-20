@@ -35,6 +35,7 @@ caperr="${TMPDIR:-/tmp}/gbt-capture-err.$$"
 capture_target=""
 capture_target_ok=0
 cap_pid=""
+play_pid=""
 cap_src_id=""
 cap_started=0
 cap_just_started=0
@@ -46,6 +47,11 @@ st_capture_error=""
 card=""
 mkdir -p "$(dirname "$streamfile")" 2>/dev/null || true
 cleanup() {
+  if [ -n "$play_pid" ]; then
+    kill "$play_pid" 2>/dev/null || true
+    wait "$play_pid" 2>/dev/null || true
+    play_pid=""
+  fi
   if [ -n "$cap_pid" ]; then
     kill "$cap_pid" 2>/dev/null || true
     wait "$cap_pid" 2>/dev/null || true
@@ -740,6 +746,7 @@ while :; do
   fi
   kill "$play_pid" 2>/dev/null || true
   wait "$play_pid" 2>/dev/null || true
+  play_pid=""
   # The pipeline is gone; the sink-input with it. Never leave the last status claiming a
   # stream that is no longer running.
   if [ "$linked" = 1 ] && [ -z "$st_error" ]; then

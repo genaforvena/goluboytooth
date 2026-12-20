@@ -113,7 +113,7 @@ const fake_pw_play =
     \\#!/bin/sh
     \\# Simulate pw-play falling back to the default sink despite --target.
     \\printf '99 48\n' > "$FAKE_STATE"
-    \\/bin/sleep "${FAKE_PLAY_SLEEP:-1}"
+    \\exec /bin/sleep "${FAKE_PLAY_SLEEP:-1}"
 ;
 
 const fake_pw_record =
@@ -299,7 +299,10 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_TICKS", ticks);
     try env.put("FAKE_TICK_FILE", tick_file);
     try env.put("FAKE_PROFILE_SWITCH", if (opts.profile_switch) "1" else "0");
-    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.listener or opts.crash_restart or opts.mid_close) "5" else "1");
+    // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
+    // second); keep the playback pipeline alive until the test stops the bridge so a
+    // fake sleep 2 never ends the bridge mid-observation.
+    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
     if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
     if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);

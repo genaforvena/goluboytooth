@@ -125,7 +125,9 @@ seconds for the waiter to exit before KILLing the waiter) and, whenever no liste
 leave the speaker stuck on the capture profile. An unreadable active profile is UNKNOWN: the
 bridge still tries one bounded `a2dp-sink` restore at each bridge start and after each capture
 ends (not every monitor tick), so a card stranded by `kill -9` is not left unplayable and a failed
-read does not cause repeated profile calls. Read it on the hub with, for example,
+read does not cause repeated profile calls. A normal bridge stop (TERM or INT) also stops the
+playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
+Read it on the hub with, for example,
 `cat ~/.config/goluboytooth/capture.fifo > room.raw` (one listener; the pipe is not broadcast).
 The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
 `bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be
