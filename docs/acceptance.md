@@ -47,7 +47,7 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 2.1 | `a reachable speaker is connected within 30 seconds` |
 | 2.2 | `kill at any step, then a fresh loop from the same world converges within 30 seconds` |
 | 2.3 | `radio off then on: connected again within 60 seconds` |
-| 2.4 | `a speaker that never answers is tried at most once per pause`; `a refused connect is unreachable`; `a connect that is never answered is given up` |
+| 2.4 | `a speaker that never answers is tried at most once per pause` |
 | 2.5 | `connecting sends only BlueZ calls` |
 | 4.1 | `a link gap shorter than the buffer loses no audio`; `real UDP loopback: datagrams arrive, gap holds audio, output resumes in order` |
 | 4.2 | `configured volume is applied at start and logged`; `a changed volume survives a forced pipeline restart`; `a malformed volume file falls back to the default speech volume`; `reconnect reapplies the persisted volume to the new speaker sink`; `a failed volume set is retried until the sink matches the desired level`; `mono HFP sink volume is read and reported during capture`; `volume control: parse, default fallback, and atomic replace` |
