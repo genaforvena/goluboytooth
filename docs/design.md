@@ -12,9 +12,11 @@
 
 1. **Bose as Mishe's mouth and ears** — Mishe's `speaker` role speaks and acknowledges through
    the hub, and the bridge owns a usable Bose capture path that keeps the speaker playable and
-   publishes its capture state (rows 4.1–4.5, verified).
+   publishes its capture state (rows 4.1–4.5, verified by tests; live HFP speech on this host is
+   still unverified, so the fallback microphone is still the working ear).
 2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including
-   Windows (`netaudio.exe`, row 4.6 verified; the UDP protocol is row 4.1).
+   Windows (`netaudio.exe`, row 4.6 verified by cross-build and bounded-receive tests; playing
+   from a real Windows PC is the owner part; the UDP protocol is row 4.1).
 
 ## Model
 
