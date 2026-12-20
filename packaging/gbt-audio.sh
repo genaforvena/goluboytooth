@@ -340,6 +340,7 @@ manage_capture() {
     cap_started=0
     cap_just_started=0
     cap_src_id=""
+    blind_restore_done=0
     rm -f "$capreq" "$capgo" "$capexit" "$caperr" 2>/dev/null || true
     start_capture_waiter
     line=$(capture_source)
@@ -412,6 +413,7 @@ manage_capture() {
     cap_started=0
     cap_just_started=0
     cap_src_id=""
+    blind_restore_done=0
     rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
     st_capture_error="no_capture_source"
     return 0
@@ -425,6 +427,7 @@ manage_capture() {
     cap_started=0
     cap_just_started=0
     cap_src_id=""
+    blind_restore_done=0
     rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
     return 0
   fi

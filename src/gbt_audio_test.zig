@@ -16,6 +16,7 @@ const Fixture = struct {
     old_subshell: []const u8,
     old_alive: []const u8,
     pw_live: []const u8,
+    after_profile: []const u8,
 };
 
 const fake_pactl =
@@ -203,6 +204,7 @@ const Options = struct {
     capture_fail: bool = false,
     no_source: bool = false,
     card_profile_unreadable: bool = false,
+    mid_close: bool = false,
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -379,6 +381,33 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
         })
+    else if (opts.mid_close)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh", "-c",
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; exec cat "$GBT_CAPTURE_FIFO" > "$FAKE_LISTENER_OUT" ) & r=$!
+                \\/bin/sh packaging/gbt-audio.sh & p=$!
+                \\i=0
+                \\while ! grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" 2>/dev/null; do
+                \\  /bin/sleep 0.05
+                \\  i=$((i+1))
+                \\  [ "$i" -ge 100 ] && break
+                \\done
+                \\kill "$r" 2>/dev/null
+                \\wait "$r" 2>/dev/null
+                \\i=0
+                \\while [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != a2dp-sink ] && [ "$i" -lt 100 ]; do
+                \\  /bin/sleep 0.05
+                \\  i=$((i+1))
+                \\done
+                \\cat "$FAKE_PROFILE_FILE" 2>/dev/null > "$GBT_STREAM_STATUS.after-profile"
+                \\kill -TERM "$p" 2>/dev/null
+                \\wait "$p"
+                \\exit $?
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        })
     else if (opts.listener)
         try std.process.run(arena, io, .{
             .argv = &.{
@@ -415,6 +444,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .old_subshell = tmp.dir.readFileAlloc(io, "stream-status.old-subshell", arena, .limited(1 << 20)) catch "",
         .old_alive = tmp.dir.readFileAlloc(io, "stream-status.old-alive", arena, .limited(1 << 20)) catch "",
         .pw_live = tmp.dir.readFileAlloc(io, "stream-status.pw-live", arena, .limited(1 << 20)) catch "",
+        .after_profile = tmp.dir.readFileAlloc(io, "stream-status.after-profile", arena, .limited(1 << 20)) catch "",
     };
 }
 
@@ -802,6 +832,23 @@ test "capture profile restore tries once when the card profile is unreadable" {
     try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink") != null);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restored"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+}
+
+test "capture listener closing mid-capture restores playback with unreadable card profile" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .mid_close = true,
+        .card_profile_unreadable = true,
+        .link_word = "connected\n",
+    });
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }
 
 test "kill -9 restart tries once to restore an unreadable card profile" {

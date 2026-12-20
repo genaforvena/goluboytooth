@@ -26,8 +26,10 @@ attached can leave the old capture subshell and `pw-record` alive, so the restar
 start a second `pw-record` on the same FIFO; that is fixed and has a test. A fourth attack found
 that skipping an unreadable profile left a `kill -9` restart on the capture profile; the bridge
 now tries one bounded `a2dp-sink` restore per bridge start or capture end when the profile cannot
-be read, with tests for idle start and `kill -9` restart. The breaker has not confirmed the latest
-fix, so the row is not verified.
+be read, with tests for idle start and `kill -9` restart. A fifth attack found that a listener
+closing mid-capture with an unreadable profile took the waiter-exit path and skipped the capture-end
+restore; the capture-end paths now reset that bound, with a test. The breaker has not confirmed the
+latest fix, so the row is not verified.
 On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio
