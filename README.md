@@ -21,10 +21,11 @@ it with early listener closes, `kill -9` of an attached listener and of the brid
 an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
 no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
 during a close, stale pidfile, mid-capture source loss) found no surviving recorder and restored
-`a2dp-sink`. On this host the HFP source's live speech is still unverified: the 23:35Z probe heard
-a ~0.5 s transient then digital silence (both codecs, with and without playback), and the switch
-drops A2DP until the audio service relinks. **Milestone 2** is any Wi-Fi computer playing to the
-speaker without Bluetooth setup: row 4.1 already carries the UDP path; row 4.6 is `verified`:
+`a2dp-sink`. On this host the HFP source's live speech is still unverified: the 2026-12-19
+23:35Z probe heard a ~0.5 s transient then digital silence (both codecs, with and without
+playback), and the switch drops A2DP until the audio service relinks. **Milestone 2** is any
+Wi-Fi computer playing to the speaker without Bluetooth setup: row 4.1 already carries the UDP
+path; row 4.6 is `verified`:
 `netaudio.exe` cross-builds, and the readiness wait bounds each attempt by canceling a concurrent
 receive at the deadline instead of using a timed UDP receive (which Windows does not support), so
 the documented Windows send command can stream; playing from a real Windows PC remains an owner
@@ -42,9 +43,10 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 `~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (14:00:06Z),
 `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the persisted
 desired volume), the card's active profile was
-`a2dp-sink`, and the hub's default sink was unchanged. A bounded HFP profile probe at 23:35Z
-confirmed the silent capture source and that `gbt-audio` relinks the stream back to the speaker
- sink after returning to `a2dp-sink`; the capture gap still hides the link's earlier history.
+`a2dp-sink`, and the hub's default sink was unchanged. A bounded HFP profile probe at
+2026-12-19 23:35Z confirmed the silent capture source and that `gbt-audio` relinks the stream
+back to the speaker sink after returning to `a2dp-sink`; the capture gap still hides the link's
+earlier history.
 Checked again 2026-12-20 17:16Z: `link-status` and `stream-status` were fresh, the stream was
 `linked` and `flowing` at volume 40 (the persisted desired volume; the earlier 14:00Z reading saw
 70, so it was changed since), and the card was on `headset-head-unit-msbc` because a capture
