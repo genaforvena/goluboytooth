@@ -26,8 +26,9 @@ On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio
 service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker without Bluetooth
-setup: row 4.1 already carries the UDP path and row 4.6 (`todo`) owns the Windows `netaudio.exe`
-sender.
+setup: row 4.1 already carries the UDP path; row 4.6 (`landed`) covers the Windows `netaudio.exe`
+cross-build and send path without a radio, while playing from a real Windows PC remains an owner
+exercise.
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
@@ -71,7 +72,8 @@ Working today, without the speaker:
   audio, `netaudio send` asks the hub whether the route is ready (at most 5 seconds) and exits 1
   with one documented stderr line when the host, hub, route or input is bad; the five lines are
   listed in [Deploying](docs/deploy.md). The datagram format is in `src/netaudio.zig`. The sender
-  also cross-compiles for Windows (`zig build -Dtarget=x86_64-windows`), and
+  also cross-compiles for Windows (`zig build -Dtarget=x86_64-windows`; the test
+  `windows sender cross-builds to a PE32+ console executable` checks the build), and
   [Deploying](docs/deploy.md#windows-computer) has the copy-and-send command; no Bluetooth setup
   is needed on that machine.
 - The bridge owns the speaker capture path: reading `~/.config/goluboytooth/capture.fifo`

@@ -249,7 +249,9 @@ ffmpeg -f dshow -i audio="Microphone" -f s16le -ar 48000 -ac 2 - | netaudio.exe 
 ```
 
 The 5-second readiness probe and the five one-line stderr failures are the same as above. The
-cross-build is exercised here; playing from a real Windows machine is still unrecorded (row 4.6).
+cross-build and its PE32+ x86-64 console output are checked by the no-radio test
+`windows sender cross-builds to a PE32+ console executable`; playing from a real Windows machine
+is still unrecorded (owner exercise, row 4.6).
 
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.

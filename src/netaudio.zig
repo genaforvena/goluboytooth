@@ -2401,6 +2401,49 @@ test "sender command rejects input that is not whole stereo frames with one line
     try std.testing.expectEqualStrings(send_input_error, err.buffered());
 }
 
+test "windows sender cross-builds to a PE32+ console executable" {
+    const io = std.testing.io;
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const root = try std.fmt.allocPrint(arena, ".zig-cache/tmp/{s}", .{tmp.sub_path});
+    const out = try std.fmt.allocPrint(arena, "{s}/netaudio.exe", .{root});
+    const cache = try std.fmt.allocPrint(arena, "{s}/cache", .{root});
+    const zig = if (std.process.Environ.getPosix(std.testing.environ, "GBT_ZIG")) |z| z else "zig";
+    const emit = try std.fmt.allocPrint(arena, "-femit-bin={s}", .{out});
+    const result = try std.process.run(arena, io, .{
+        .argv = &.{
+            zig,  "build-exe",   "src/netaudio.zig", "-target", "x86_64-windows",
+            "-O", "ReleaseSafe", "--cache-dir",      cache,     emit,
+        },
+        .stdout_limit = .limited(1 << 20),
+        .stderr_limit = .limited(1 << 20),
+        .timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } },
+    });
+    if (!result.term.success()) {
+        std.debug.print("cross-build failed: {s}\n", .{result.stderr});
+        return error.CrossBuildFailed;
+    }
+    const exe = try tmp.dir.readFileAlloc(io, "netaudio.exe", arena, .limited(4 << 20));
+    try std.testing.expect(exe.len >= 0x40);
+    try std.testing.expectEqualStrings("MZ", exe[0..2]);
+    const pe_off = std.mem.readInt(u32, exe[0x3c..0x40], .little);
+    try std.testing.expect(pe_off + 24 + 70 <= exe.len);
+    try std.testing.expectEqualStrings("PE\x00\x00", exe[pe_off..][0..4]);
+    const machine = std.mem.readInt(u16, exe[pe_off + 4 ..][0..2], .little);
+    const characteristics = std.mem.readInt(u16, exe[pe_off + 22 ..][0..2], .little);
+    const magic = std.mem.readInt(u16, exe[pe_off + 24 ..][0..2], .little);
+    const subsystem = std.mem.readInt(u16, exe[pe_off + 24 + 68 ..][0..2], .little);
+    try std.testing.expectEqual(@as(u16, 0x8664), machine);
+    try std.testing.expectEqual(@as(u16, 0x20b), magic);
+    try std.testing.expectEqual(@as(u16, 3), subsystem);
+    try std.testing.expect(characteristics & 0x0002 != 0);
+    try std.testing.expect(characteristics & 0x2000 == 0);
+}
+
 test "volume control: parse, default fallback, and atomic replace" {
     const io = std.testing.io;
     try std.testing.expectEqual(@as(?u8, 0), parseVolume("0\n"));
