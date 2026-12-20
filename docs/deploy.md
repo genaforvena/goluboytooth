@@ -3,6 +3,48 @@
 The hub is the one machine holding the Bluetooth bond. Other computers send raw audio over UDP and
 never see Bluetooth. Nothing here changes the hub's default audio output.
 
+## Working today, without the speaker
+
+- `zig build btsnoop -- FILE...` lists every connect and disconnect in a recording with its time
+  and reason code. `FILE` is required: with none it prints usage and fails.
+- `zig build drops -- FILE...` reports each link: how long it lived, why it ended, the gap before
+  the next, and a tally of distinct reasons. Over several files it pairs links across file
+  boundaries. `FILE` is required: with none it prints usage and fails.
+  No recording is committed (a capture can hold a bonding key; the leak check refuses one).
+  To get one, record with `btmon -w FILE.snoop` while the speaker connects, or take a file
+  from `.mishe-tauftauf/private/captures/` on the hub, then pass it as `FILE`.
+- `tools/leakcheck.sh --staged|--tracked` refuses a device address, a radio capture or a bonding
+  key before they reach git (the pre-commit hook and CI run it). A bonding key is 16 bytes of hex
+  (32 digits), an optional separator between bytes, right after a `LinkKey`, `Link key`,
+  `LongTermKey` or `Key=` label (`Key =` with whitespace before `=` also counts). It does not flag
+  an unlabeled 32-digit hex string, so keep those out by hand. It accepts ordinary code and the
+  exact placeholder addresses `00:00:00:00:00:00`, `AA:BB:CC:DD:EE:FF` and `11:22:33:44:55:66`: an
+  example copied from documentation will not be flagged, so do not rely on it to prove the check
+  works (an address with anything else around it, such as a real prefix, still counts).
+- A second computer can play to the speaker over the network without knowing it is Bluetooth. The
+  hub's audio service holds 5 seconds of audio in a ring buffer, so a link gap shorter than that
+  loses no audio. It also plays only to the speaker: each stream is checked against the speaker
+  sink once per second and moved back if it landed elsewhere, and a stream that cannot be moved is
+  restarted. The desired volume is persisted in `~/.config/goluboytooth/volume` (default 60%);
+  `netaudio volume` reads it and `netaudio volume 35` sets it without a restart. Before reading
+  audio, `netaudio send` asks the hub whether the route is ready (at most 5 seconds) and exits 1
+  with one documented stderr line when the host, hub, route or input is bad; the five lines are
+  listed below. The datagram format is in `src/netaudio.zig`. The sender also cross-compiles for
+  Windows (see [Windows computer](#windows-computer)); no Bluetooth setup is needed on that
+  machine.
+- The bridge owns the speaker capture path: reading `~/.config/goluboytooth/capture.fifo`
+  streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
+  `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
+  playback keeps moving back to the speaker sink. `stream-status` carries `capture_device`,
+  `capture_target`, `capture_flowing` and `capture_error` (see the Hub section above).
+- The connect loop (`goluboytooth`) keeps the speaker named in
+  `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
+  a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
+  status is only the last pass, but at 2026-12-19 19:07Z the loop process was alive and the
+  status file was freshly rewritten, so the link was up then. Its history since the capture
+  stopped at 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
+  State paragraph and [the baseline report](baseline-report.md)).
+
 ## Hub (mesh-home)
 
 From the repository checkout, install the binaries, desired state and user units:
