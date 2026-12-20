@@ -40,6 +40,7 @@ This table is for a reader who has only README and docs/, so it names tests, not
 
 | Row | Test name (as printed by the filter) |
 |---|---|
+| 0.1, 0.2 | `rejects address, capture and key`; `rejects spaced and BlueZ link keys`; `accepts ordinary code and placeholders`; `rejects a placeholder with a letter glued on`; `rejects an address in a file name without repeating it`; `rejects other spellings`; `accepts timestamps, UUIDs, hashes and hex dumps` |
 | 1.1 | `lists connects, disconnects and failures`; `truncated, unknown, empty and lossy files are never clean` |
 | 1.2 | `drops pairs each connect with its end, uptime, gap and reason tally`; `drops over many files pairs across files and tallies once` |
 | 2.1 | `a reachable speaker is connected within 30 seconds` |
