@@ -20,10 +20,14 @@ listener closing before recording started reported flowing with no listener, a `
 left the restarted bridge on the capture profile, and an attached-listener `kill -9` left an
 orphan `pw-record` because the pidfile held the bridge PID. The bridge now handshakes the
 write end, records the capture waiter's own PID, reaps the orphan and its `pw-record` at
-startup, skips an unreadable card profile, and restores the observed profile, with a test for
-each. The third attack reported that a `kill -9` with the listener still attached can leave the
-old capture subshell and `pw-record` alive, so the restarted bridge can start a second
-`pw-record` on the same FIFO; the breaker has not confirmed the fix, so the row is not verified.
+startup, skips an unreadable card profile on the monitor ticks, and restores the observed
+profile, with a test for each. The third attack reported that a `kill -9` with the listener still
+attached can leave the old capture subshell and `pw-record` alive, so the restarted bridge can
+start a second `pw-record` on the same FIFO; that is fixed and has a test. A fourth attack found
+that skipping an unreadable profile left a `kill -9` restart on the capture profile; the bridge
+now tries one bounded `a2dp-sink` restore per bridge start or capture end when the profile cannot
+be read, with tests for idle start and `kill -9` restart. The breaker has not confirmed the fix,
+so the row is not verified.
 On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio

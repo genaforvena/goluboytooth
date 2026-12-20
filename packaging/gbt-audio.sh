@@ -39,6 +39,7 @@ cap_src_id=""
 cap_started=0
 cap_just_started=0
 switched_profile=0
+blind_restore_done=0
 st_capture_device=""
 st_capture_flowing=0
 st_capture_error=""
@@ -197,9 +198,20 @@ card_profile() {
 restore_playback_profile() {
   [ -n "$card" ] || { switched_profile=0; return 0; }
   cur=$(card_profile)
-  # A failed or unsupported read is UNKNOWN, not evidence of the wrong profile:
-  # skip the restore instead of issuing set-card-profile on every monitor tick.
-  [ -n "$cur" ] || return 0
+  if [ -z "$cur" ]; then
+    # An unreadable profile is UNKNOWN, not evidence of the wrong profile. Try one
+    # bounded restore per bridge start or capture end so a card left on the capture
+    # profile by kill -9 is not stranded, then stop instead of retrying every tick.
+    [ "$blind_restore_done" = 1 ] && return 0
+    blind_restore_done=1
+    if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
+      switched_profile=0
+      echo "audio: capture profile restored to $playback_profile"
+      return 0
+    fi
+    echo "audio: capture profile restore failed; profile unreadable, not retrying"
+    return 1
+  fi
   if [ "$cur" = "$playback_profile" ]; then
     switched_profile=0
     return 0
@@ -311,6 +323,7 @@ manage_capture() {
         cap_started=0
         cap_just_started=0
         cap_src_id=""
+        blind_restore_done=0
         rm -f "$capexit" "$caperr" "$capgo" 2>/dev/null || true
       fi
     fi
@@ -342,6 +355,7 @@ manage_capture() {
       cap_started=0
       cap_just_started=0
       cap_src_id=""
+      blind_restore_done=0
       echo "audio: capture listener disconnected; restoring playback profile"
       rm -f "$capreq" "$capgo" 2>/dev/null || true
       restore_playback_profile || true

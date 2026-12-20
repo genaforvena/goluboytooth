@@ -788,7 +788,7 @@ test "kill -9 during capture then restart reaps the orphan and restores playback
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
 }
 
-test "capture profile restore skips an unreadable card profile" {
+test "capture profile restore tries once when the card profile is unreadable" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -798,7 +798,29 @@ test "capture profile restore skips an unreadable card profile" {
         .link_word = "connected\n",
         .stop_after_ticks = 4,
     });
-    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile") == null);
-    try std.testing.expect(std.mem.find(u8, f.out, "capture profile restored") == null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile"));
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restored"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+}
+
+test "kill -9 restart tries once to restore an unreadable card profile" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .crash_restart = true,
+        .card_profile_unreadable = true,
+        .link_word = "connected\n",
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqualStrings("1\n", f.old_dead);
+    try std.testing.expectEqualStrings("0\n", f.pw_live);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.aa_bb_cc_dd_ee_ff headset-head-unit-msbc"));
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(st.linked);
 }
