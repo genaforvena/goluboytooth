@@ -39,9 +39,9 @@ connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` 
 09:33Z with `connected` 16 s later, and again `UNKNOWN (unreachable)` at 2026-12-19 21:36Z with
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
-21:41:12Z). The loop restored after each of the three gaps. Checked 2026-12-20 12:08Z:
-`~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (12:08:57Z),
-`stream-status` reported `linked` and `flowing` on the speaker sink at volume 60 (the persisted
+21:41:12Z). The loop restored after each of the three gaps. Checked 2026-12-20 14:00Z:
+`~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (14:00:06Z),
+`stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the persisted
 desired volume), the card's active profile was
 `a2dp-sink`, and the hub's default sink was unchanged. A bounded HFP profile probe at 23:35Z
 confirmed the silent capture source and that `gbt-audio` relinks the stream back to the speaker
