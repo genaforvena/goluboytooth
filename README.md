@@ -43,7 +43,7 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 `~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (14:00:06Z),
 `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the persisted
 desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink was
-unchanged. Checked again at 22:06Z and 22:51Z: `link-status` was fresh and `connected`,
+unchanged. Checked again at 22:06Z, 22:51Z and 22:59Z: `link-status` was fresh and `connected`,
 `stream-status` was `linked` and `flowing` on the speaker sink at volume 50 (the persisted desired
 volume, so it changed since 14:00Z), `capture_flowing` was true, and the default sink was still
 unchanged. The card was on `headset-head-unit-msbc` because a capture listener attached to
