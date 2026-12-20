@@ -13,30 +13,22 @@ killed, reset or switched off, and the system comes back without a human.
 its fallback). **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 is `verified`
 in [Acceptance](docs/acceptance.md), because the capture path is proven by no-radio tests; live
 HFP speech on this host is still unverified (below), so in practice Mishe's ears remain the
-fallback microphone. The
-bridge-owned FIFO capture target
+fallback microphone. The bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
-`capture_device`, `capture_target`, `capture_flowing` and `capture_error`. The attack rounds
-covered an early listener close, an attached-listener `kill -9` with orphan reap, and an
-unreadable card profile across idle start, `kill -9`, mid-capture close and repeated capture
-sessions; the restore is bounded per bridge start and capture end, with a no-radio test for each.
-The breaker's last attack on `e549edf` re-ran the early-close, `kill -9`, unreadable-profile
-and three-cycle capture/open-close harnesses and confirmed the card returns to `a2dp-sink`,
-`capture_flowing` goes false, and audio reaches the listener. Later attacks found two more
-defects (probe bytes entering the listener stream, a TERM-ignoring recorder wedging a
-mid-capture close) and a reaper race when the bridge is `kill -9`ed during capture; the
-builder fixed them through `35ccb5c`, and the breaker's re-attack (all 12 capture tests, the new
-stubborn-recorder `kill -9` regression test, three consecutive restarts, a crash during a close,
-stale pidfile and mid-capture source loss) found no surviving recorder and restored `a2dp-sink`.
-On this host the HFP
-source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
-silence (both codecs, with and without playback), and the switch drops A2DP until the audio
-service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker without Bluetooth
-setup: row 4.1 already carries the UDP path; row 4.6 is `verified`: `netaudio.exe` cross-builds,
-and the readiness wait bounds each attempt by canceling a concurrent receive at the deadline
-instead of using a timed UDP receive (which Windows does not support), so the documented Windows
-send command can stream; playing from a real Windows PC remains an owner exercise (row 4.7).
+`capture_device`, `capture_target`, `capture_flowing` and `capture_error`. The breaker attacked
+it with early listener closes, `kill -9` of an attached listener and of the bridge mid-capture,
+an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
+no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
+during a close, stale pidfile, mid-capture source loss) found no surviving recorder and restored
+`a2dp-sink`. On this host the HFP source's live speech is still unverified: the 23:35Z probe heard
+a ~0.5 s transient then digital silence (both codecs, with and without playback), and the switch
+drops A2DP until the audio service relinks. **Milestone 2** is any Wi-Fi computer playing to the
+speaker without Bluetooth setup: row 4.1 already carries the UDP path; row 4.6 is `verified`:
+`netaudio.exe` cross-builds, and the readiness wait bounds each attempt by canceling a concurrent
+receive at the deadline instead of using a timed UDP receive (which Windows does not support), so
+the documented Windows send command can stream; playing from a real Windows PC remains an owner
+exercise (row 4.7).
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
