@@ -52,7 +52,13 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 desired volume), the card's active profile was
 `a2dp-sink`, and the hub's default sink was unchanged. A bounded HFP profile probe at 23:35Z
 confirmed the silent capture source and that `gbt-audio` relinks the stream back to the speaker
-sink after returning to `a2dp-sink`; the capture gap still hides the link's earlier history.
+ sink after returning to `a2dp-sink`; the capture gap still hides the link's earlier history.
+Checked again 2026-12-20 17:16Z: `link-status` and `stream-status` were fresh, the stream was
+`linked` and `flowing` at volume 40 (the persisted desired volume; the earlier 14:00Z reading saw
+70, so it was changed since), and the card was on `headset-head-unit-msbc` because a capture
+listener attached to `capture.fifo` at 16:28Z is still open (not owned by this checkout;
+`capture_flowing` is true).
+Playback during capture uses the mono HFP output sink; the hub's default sink was unchanged.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.
