@@ -7,11 +7,13 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the Bose is connected and is Mishe's voice in the house; the ears are still the fallback
-microphone. Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub
-with `netaudio send` while `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4
-verified; the Note3 is only its fallback). **Milestone 1** is the Bose as both Mishe's mouth and
-ears: row 4.5 is `verified` in [Acceptance](docs/acceptance.md). The
+**State:** the Bose is connected and is Mishe's voice in the house. Mishe's `speaker` role
+(tauftauf plant) speaks and acknowledges through the gbt hub with `netaudio send` while
+`~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4 verified; the Note3 is only
+its fallback). **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 is `verified`
+in [Acceptance](docs/acceptance.md), because the capture path is proven by no-radio tests; live
+HFP speech on this host is still unverified (below), so in practice Mishe's ears remain the
+fallback microphone. The
 bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
