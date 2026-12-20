@@ -59,7 +59,7 @@ not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
 
 `gbt-audio` runs as it was installed: after updating the repository, re-run `install-hub.sh` and
 restart the audio unit (`systemctl --user restart goluboytooth-audio.service`) so a fixed bridge
-script is the one running. Observed 2026-12-20: the unit had run since 15:15Z, before the 15:54Z
+script is the one running. Observed 2026-12-20: the unit had run since 15:15Z, before the 15:56Z
 `packaging/gbt-audio.sh` fix, so during capture it logged `audio: volume changed; volume UNKNOWN`
 every second (the installed copy still read only `front-left`, and the HFP sink reports `mono`);
 the restart picked up the fix
