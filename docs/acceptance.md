@@ -5,7 +5,7 @@ Status is one of `todo`, `landed` (builder, with a test), `verified` (breaker on
 
 Milestones: **M1** is the Bose as Mishe's mouth and ears through gbt (the mouth path is rows
 4.1–4.4, live for the `speaker` role; ears are row 4.5). **M2** is any Wi-Fi computer, including
-Windows, playing to the speaker without Bluetooth setup (rows 4.1 and 4.6).
+Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 
 | ID | Behaviour | Status |
 |---|---|---|
@@ -27,7 +27,8 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1 and 4.6).
 | 4.3 | The audio bridge publishes an atomically replaced machine-readable stream status file (write time, link word, speaker sink, actual stream sink / whether linked to the speaker sink, flowing or not draining, volume, last send/route error) that never claims a healthy route while the stream is on another sink; a stale timestamp lets a consumer mark it UNKNOWN; `link-status` stays for compatibility | verified |
 | 4.4 | `netaudio send` exits non-zero with one documented reason line on stderr when the hub or route is down or not ready (or the hub publishes the last stream error in the stream status), with a bounded documented wait; healthy route exits zero | verified |
 | 4.5 | The Bose is Mishe's ears through gbt: the bridge owns a documented capture path/target that carries usable room speech without leaving the speaker unplayable, publishes the capture device/target and whether it is flowing or failed in its status (missing or stale reads UNKNOWN/RED), and fake capture/playback harness tests show audio reaching the listener and speaker playback intact across sink loss and reconnect; a listener closing before recording starts and a kill -9 restart never leave the card on the capture profile or status falsely flowing | verified |
-| 4.6 | A Windows computer (like any other Wi-Fi computer) plays to the speaker without Bluetooth setup: `netaudio.exe` cross-builds from this repo with Zig and the documented Windows command streams to the hub; an actual Windows playback is recorded (real Windows PC exercise: owner) | verified |
+| 4.6 | A Windows sender needs no Bluetooth setup: `netaudio.exe` cross-builds from this repo with Zig (PE32+ console executable) and the documented Windows send command can stream to the hub; the readiness probe and bounded receive cancel at the deadline instead of using a timed UDP receive | verified |
+| 4.7 | An actual Windows computer plays to the speaker through the hub and the playback is recorded (real Windows PC exercise) | owner |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |

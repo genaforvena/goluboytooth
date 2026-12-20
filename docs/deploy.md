@@ -321,7 +321,7 @@ The 5-second readiness probe and the five one-line stderr failures are the same 
 cross-build and its PE32+ x86-64 console output are checked by the no-radio tests
 `windows sender cross-builds to a PE32+ console executable` and
 `bounded receive times out on silence and receives a datagram`; playing from a real Windows
-machine is unrecorded (owner exercise, row 4.6).
+machine is unrecorded (owner exercise, row 4.7).
 
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at `127.0.0.1 47990`.

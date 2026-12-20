@@ -36,7 +36,7 @@ service relinks. **Milestone 2** is any Wi-Fi computer playing to the speaker wi
 setup: row 4.1 already carries the UDP path; row 4.6 is `verified`: `netaudio.exe` cross-builds,
 and the readiness wait bounds each attempt by canceling a concurrent receive at the deadline
 instead of using a timed UDP receive (which Windows does not support), so the documented Windows
-send command can stream; playing from a real Windows PC remains an owner exercise.
+send command can stream; playing from a real Windows PC remains an owner exercise (row 4.7).
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:

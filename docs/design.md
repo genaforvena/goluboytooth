@@ -16,7 +16,7 @@
    still unverified, so the fallback microphone is still the working ear).
 2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including
    Windows (`netaudio.exe`, row 4.6 verified by cross-build and bounded-receive tests; playing
-   from a real Windows PC is the owner part; the UDP protocol is row 4.1).
+   from a real Windows PC is row 4.7, owner; the UDP protocol is row 4.1).
 
 ## Model
 
