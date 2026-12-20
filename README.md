@@ -11,8 +11,8 @@ killed, reset or switched off, and the system comes back without a human.
 microphone. Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub
 with `netaudio send` while `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4
 verified; the Note3 is only its fallback). **Milestone 1** is the Bose as both Mishe's mouth and
-ears: row 4.5 is `landed` in [Acceptance](docs/acceptance.md) but not accepted by the breaker,
-after a third attack. The bridge-owned FIFO capture target
+ears: row 4.5 is `landed` in [Acceptance](docs/acceptance.md) but not accepted by the breaker
+after repeated attacks. The bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`. The attacks found a
@@ -26,8 +26,8 @@ attached can leave the old capture subshell and `pw-record` alive, so the restar
 start a second `pw-record` on the same FIFO; that is fixed and has a test. A fourth attack found
 that skipping an unreadable profile left a `kill -9` restart on the capture profile; the bridge
 now tries one bounded `a2dp-sink` restore per bridge start or capture end when the profile cannot
-be read, with tests for idle start and `kill -9` restart. The breaker has not confirmed the fix,
-so the row is not verified.
+be read, with tests for idle start and `kill -9` restart. The breaker has not confirmed the latest
+fix, so the row is not verified.
 On this host the HFP
 source's live speech is still unverified: the 23:35Z probe heard a ~0.5 s transient then digital
 silence (both codecs, with and without playback), and the switch drops A2DP until the audio
