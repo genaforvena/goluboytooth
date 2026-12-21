@@ -9,10 +9,10 @@ killed, reset or switched off, and the system comes back without a human.
 
 **State:** the Bose is connected and is Mishe's voice in the house. Mishe's `speaker` role
 (tauftauf plant) speaks and acknowledges through the gbt hub with `netaudio send` while
-`~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4 verified; the Note3 is only
-its fallback). **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 is `verified`
-in [Acceptance](docs/acceptance.md), because the capture path is proven by no-radio tests; live
-HFP speech on this host was heard on 2026-12-21 through `headset-head-unit-cvsd` (capture RMS
+`~/.config/goluboytooth/link-status` says `connected`. **Milestone 1** is the Bose as both Mishe's
+mouth and ears: row 4.5 is `verified` in [Acceptance](docs/acceptance.md), because the capture path
+is proven by no-radio tests; live HFP speech on this host was heard on 2026-12-21 through
+`headset-head-unit-cvsd` (capture RMS
 42–675 quiet, listener RMS 50–1000, zero-crossing count 1100–2700, Russian speech transcribed),
 while `headset-head-unit-msbc` delivered comfort noise (capture RMS 12–38, nonzero share 97–98%,
 listener zero-crossing count ~6200, no speech). The bridge-owned FIFO capture target
@@ -52,7 +52,7 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 (14:00:06Z), `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the
 persisted desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink
 was unchanged. Rechecked at 22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z, 02:50Z,
-09:45Z and 17:29Z: `link-status` was fresh and `connected`, `stream-status` was `linked` and `flowing` on the
+09:45Z, 17:29Z and 18:06Z: `link-status` was fresh and `connected`, `stream-status` was `linked` and `flowing` on the
 speaker sink at volume 50 (the persisted desired volume, so it changed since 14:00Z),
 `capture_flowing` was true, and the default sink was still unchanged. At 02:50Z the card was on
 `headset-head-unit-msbc`, the HFP output sink read 50% on its `mono` channel, and a `cat`
