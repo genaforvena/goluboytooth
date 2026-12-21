@@ -120,7 +120,8 @@ percentage 0..100, out-of-range or non-numeric readbacks are null), and `error` 
 `move_failed`, `move_back_failed`, `stream_missing`, `stream_vanished`, `pipeline_stopped` or
 `pipeline_error`, cleared to null once the stream is linked and healthy; it never reports
 `linked` or `flowing` while the stream is on another sink), `card_profile` (the bonded card's
-active profile, or null when unreadable), and `a2dp_sink_available` (true/false whether the card
+active profile, or null when unreadable or its card block has no `Active Profile:` line), and
+`a2dp_sink_available` (true/false whether the card
 offers an available `a2dp-sink` profile, or null when the card or its profile list is unreadable or truncated before `Active Profile:`).
 The old `link-status` file stays
 unchanged for compatibility and is still passed to `netaudio receive`.

@@ -194,6 +194,7 @@ card_profile() {
   [ -n "$card" ] || return 0
   pactl list cards 2>/dev/null | awk -v c="$card" '
     index(tolower($0), "name: " tolower(c)) > 0 { found = 1 }
+    found && /^[ \t]*Card #/ { exit }
     found && /Active Profile:/ {
       sub(/^[ \t]*Active Profile:[ \t]*/, "")
       sub(/[ \t\r]*$/, "")
