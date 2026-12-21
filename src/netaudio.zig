@@ -1205,7 +1205,7 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [512]u8 = undefined;
     var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100]\n";
+    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE\n";
     if (args.len >= 2 and std.mem.eql(u8, args[1], "volume") and args.len <= 3) {
         const path = try volumePath(init.arena.allocator(), init.environ_map);
         if (args.len == 2) {

@@ -163,6 +163,7 @@ const fake_netaudio =
     \\if [ "$1" = "meter" ]; then
     \\  if [ -n "${FAKE_METER_RMS:-}" ]; then
     \\    t=$(date +%s)
+    \\    [ -n "${FAKE_METER_TIME:-}" ] && t=$FAKE_METER_TIME
     \\    [ "${FAKE_METER_STALE:-0}" = 1 ] && t=$((t - 60))
     \\    printf '%s %s %s\n' "$t" "$FAKE_METER_RMS" "${FAKE_METER_SHARE:-0}" > "$2.tmp" &&
     \\      mv "$2.tmp" "$2"
@@ -252,6 +253,7 @@ const Options = struct {
     pw_record_ignore_term: bool = false,
     meter_rms: ?[]const u8 = null,
     meter_share: ?[]const u8 = null,
+    meter_time: ?[]const u8 = null,
     meter_stale: bool = false,
     args: []const []const u8 = &.{},
 };
@@ -320,6 +322,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     if (opts.meter_rms) |rms| {
         try env.put("FAKE_METER_RMS", rms);
         try env.put("FAKE_METER_SHARE", opts.meter_share orelse "0");
+        if (opts.meter_time) |t| try env.put("FAKE_METER_TIME", t);
         if (opts.meter_stale) try env.put("FAKE_METER_STALE", "1");
     }
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
@@ -931,6 +934,42 @@ test "capture status reports content level, silent mic and stale reads honestly"
     try std.testing.expect(!si.capture_flowing);
     try std.testing.expectEqual(@as(?u32, null), si.capture_rms);
     try std.testing.expectEqual(@as(?u32, null), si.capture_nonzero_share);
+}
+
+test "capture status ignores a malformed level file and keeps the bridge alive" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // Dash aborts the whole bridge on an octal-looking timestamp or overflowing integer in
+    // arithmetic; every malformed level must instead read null while capture keeps flowing.
+    const malformed = [_]struct {
+        time: ?[]const u8 = null,
+        rms: []const u8 = "412",
+        share: []const u8 = "73",
+    }{
+        .{ .time = "08" },
+        .{ .time = "999999999999999999999999" },
+        .{ .rms = "08" },
+        .{ .rms = "99999999999999999999" },
+        .{ .share = "99999999999999999999" },
+    };
+    for (malformed) |c| {
+        const f = try runBridge(arena, .{
+            .listener = true,
+            .link_word = "connected\n",
+            .stop_after_ticks = 5,
+            .meter_rms = c.rms,
+            .meter_share = c.share,
+            .meter_time = c.time,
+        });
+        try std.testing.expectEqual(@as(u8, 0), f.code);
+        const st = try parseStream(arena, f.stream);
+        try std.testing.expect(st.capture_flowing);
+        try std.testing.expectEqual(@as(?u32, null), st.capture_rms);
+        try std.testing.expectEqual(@as(?u32, null), st.capture_nonzero_share);
+        try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    }
 }
 
 test "mono HFP sink volume is read and reported during capture" {

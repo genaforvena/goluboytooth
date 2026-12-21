@@ -588,9 +588,15 @@ read_level() {
   lv_rms=""
   lv_share=""
   read -r lv_t lv_rms lv_share _ < "$caplevel" 2>/dev/null || return 0
+  # Canonical decimal digits only and bounded length before any arithmetic or numeric test:
+  # this runs in the bridge shell, where dash aborts on an octal-looking "08" or overflows
+  # on a huge integer, and a malformed level file must yield null, never kill the bridge.
   case "$lv_t" in ''|*[!0-9]*) return 0 ;; esac
-  case "$lv_rms" in ''|*[!0-9]*) return 0 ;; esac
-  case "$lv_share" in ''|*[!0-9]*) return 0 ;; esac
+  case "$lv_t" in 0*|???????????*) return 0 ;; esac
+  case "$lv_rms" in ''|*[!0-9]*|0?*) return 0 ;; esac
+  case "$lv_rms" in ??????*) return 0 ;; esac
+  case "$lv_share" in ''|*[!0-9]*|0?*) return 0 ;; esac
+  case "$lv_share" in ????*) return 0 ;; esac
   now=$(date +%s)
   age=$((now - lv_t))
   [ "$age" -ge 0 ] && [ "$age" -le 3 ] || return 0
