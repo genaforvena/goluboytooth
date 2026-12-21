@@ -115,6 +115,10 @@ pub fn invocation(args: []const []const u8) ?Invocation {
     }
     const rest = args.len - at;
     if (rest != 1 and rest != 2) return null;
+    // A flag is never a path: `--help`, `--version` and the like print usage and exit instead of
+    // running the loop with a missing site file.
+    if (std.mem.startsWith(u8, args[at], "-")) return null;
+    if (rest == 2 and std.mem.startsWith(u8, args[at + 1], "-")) return null;
     return .{ .once = once, .file = args[at], .status_file = if (rest == 2) args[at + 1] else null };
 }
 
@@ -156,6 +160,10 @@ test "one-shot and loop arguments are parsed, bad arguments are refused" {
     try std.testing.expect(invocation(&.{ "goluboytooth", "--once" }) == null);
     try std.testing.expect(invocation(&.{ "goluboytooth", "--once", "a", "b", "c" }) == null);
     try std.testing.expect(invocation(&.{ "goluboytooth", "a", "b", "c" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "--help" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "--version" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "--once", "--help" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "devices.json", "--status" }) == null);
 }
 
 test "a status file that cannot be written is an error" {

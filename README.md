@@ -78,7 +78,8 @@ has the hub install, the client commands (including Windows) and the hardware ch
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass; `goluboytooth --once DEVICES.json [STATUS_FILE]` prints the state
   and exits after one pass (exit 1 if `STATUS_FILE` cannot be written or `DEVICES.json` cannot
-  be read or parsed; an unreadable site file leaves `STATUS_FILE` untouched). Its history since the capture stopped at 2026-12-17 07:16Z is mostly
+  be read or parsed; an unreadable site file leaves `STATUS_FILE` untouched; any argument starting
+  with `-` other than `--once` is refused with usage and exit 3). Its history since the capture stopped at 2026-12-17 07:16Z is mostly
   UNKNOWN; the journal shows the link gaps (see State above).
 
 ## Tests
