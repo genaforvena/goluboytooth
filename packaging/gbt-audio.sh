@@ -210,7 +210,7 @@ card_a2dp_available() {
     index(tolower($0), "name: " tolower(c)) > 0 { found = 1; next }
     found && /^[ \t]*Card #/ { exit }
     found && /^[ \t]*Profiles:/ { in_profiles = 1; next }
-    found && /^[ \t]*Active Profile:/ { exit }
+    found && /^[ \t]*Active Profile:/ { saw_active = 1; exit }
     in_profiles && /^[ \t]*a2dp-sink:/ {
       saw = 1
       if ($0 ~ /available:[ \t]*yes/) print "yes"
@@ -218,7 +218,7 @@ card_a2dp_available() {
       exit
     }
     END {
-      if (found && in_profiles && !saw) print "no"
+      if (found && in_profiles && saw_active && !saw) print "no"
     }'
 }
 

@@ -37,6 +37,10 @@ const fake_pactl =
     \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n'
     \\        exit 0
     \\      fi
+    \\      if [ "${FAKE_CARD_TRUNCATED:-0}" = 1 ]; then
+    \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n'
+    \\        exit 0
+    \\      fi
     \\      if [ "${FAKE_HFP_ONLY:-0}" = 1 ]; then
     \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: headset-head-unit-msbc\n'
     \\        exit 0
@@ -226,6 +230,7 @@ const Options = struct {
     capture_fail: bool = false,
     no_source: bool = false,
     card_profile_unreadable: bool = false,
+    card_truncated: bool = false,
     hfp_only: bool = false,
     mid_close: bool = false,
     pw_record_stubborn: bool = false,
@@ -295,6 +300,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_PW_RECORD_IGNORE_TERM", if (opts.pw_record_ignore_term) "1" else "0");
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
+    try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
     try env.put("FAKE_HFP_ONLY", if (opts.hfp_only) "1" else "0");
     if (opts.restart_change) |text| {
         try env.put("FAKE_RESTART_VOLUME", text);
@@ -777,6 +783,16 @@ test "stream status names the card profile and reports when a2dp-sink is unavail
     const su = try parseStream(arena, unreadable.stream);
     try std.testing.expectEqual(@as(?[]const u8, null), su.card_profile);
     try std.testing.expectEqual(@as(?bool, null), su.a2dp_sink_available);
+
+    // A card block cut after Profiles: with no Active Profile: line is truncated, not HFP-only.
+    const truncated = try runBridge(arena, .{
+        .card_truncated = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 2,
+    });
+    const st = try parseStream(arena, truncated.stream);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.card_profile);
+    try std.testing.expectEqual(@as(?bool, null), st.a2dp_sink_available);
 }
 
 test "capture listener receives room audio and status publishes the capture target" {
