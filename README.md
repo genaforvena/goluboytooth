@@ -12,10 +12,13 @@ killed, reset or switched off, and the system comes back without a human.
 `~/.config/goluboytooth/link-status` says `connected` (rows 4.1–4.4 verified; the Note3 is only
 its fallback). **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 is `verified`
 in [Acceptance](docs/acceptance.md), because the capture path is proven by no-radio tests; live
-HFP speech on this host is still unverified (below), so in practice Mishe's ears remain the
-fallback microphone. The bridge-owned FIFO capture target
-`~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
-open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
+HFP speech on this host was heard on 2026-12-21 through `headset-head-unit-cvsd` (capture RMS
+42–675 quiet, listener RMS 50–1000, zero-crossing count 1100–2700, Russian speech transcribed),
+while `headset-head-unit-msbc` delivered comfort noise (capture RMS 12–38, nonzero share 97–98%,
+listener zero-crossing count ~6200, no speech). The bridge-owned FIFO capture target
+`~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-cvsd` by
+default on open (`GBT_CAPTURE_PROFILE` overrides) and restores `a2dp-sink` on close while
+playback relinks, and `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the capture
 content level `capture_rms` and `capture_nonzero_share` (null when idle or stale, so a flowing
 but digitally silent microphone reads RMS 0), and the card's active
@@ -26,9 +29,9 @@ it with early listener closes, `kill -9` of an attached listener and of the brid
 an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
 no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
 during a close, stale pidfile, mid-capture source loss) found no surviving recorder and restored
-`a2dp-sink`. On this host the HFP source's live speech is still unverified: the 2026-12-19
-23:35Z probe heard a ~0.5 s transient then digital silence (both codecs, with and without
-playback), and the switch drops A2DP until the audio service relinks. **Milestone 2** is any
+`a2dp-sink`. The 2026-12-19 23:35Z probe heard a ~0.5 s transient then digital silence before
+the 2026-12-21 codec finding above; switching the card to the HFP profile still drops A2DP
+until the audio service relinks. **Milestone 2** is any
 Wi-Fi computer playing to the speaker without Bluetooth setup: row 4.1 already carries the UDP
 path; row 4.6 is `verified`:
 `netaudio.exe` cross-builds, and the readiness wait bounds each attempt by canceling a concurrent

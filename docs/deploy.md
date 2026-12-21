@@ -34,10 +34,13 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   machine.
 - The bridge owns the speaker capture path: reading `~/.config/goluboytooth/capture.fifo`
   streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
-  `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
-  playback keeps moving back to the speaker sink. `stream-status` carries `capture_device`,
-  `capture_target`, `capture_flowing`, `capture_error`, `capture_rms` and
-  `capture_nonzero_share` (see the Hub section below).
+  `headset-head-unit-cvsd` while a listener is attached (`GBT_CAPTURE_PROFILE` overrides) and
+  restoring `a2dp-sink` when it closes; playback keeps moving back to the speaker sink.
+  `headset-head-unit-msbc` is not the default: on this Bose it delivered comfort noise instead
+  of room speech (capture RMS 12–38, nonzero share 97–98%, zero-crossing count ~6200), while
+  CVSD carried usable speech (RMS 42–675 quiet, zero-crossing count 1100–2700). `stream-status`
+  carries `capture_device`, `capture_target`, `capture_flowing`, `capture_error`, `capture_rms`
+  and `capture_nonzero_share` (see the Hub section below).
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
@@ -135,8 +138,8 @@ unchanged for compatibility and is still passed to `netaudio receive`.
 The bridge also owns the Bose capture path (row 4.5). Its stable listener target is the named pipe
 `~/.config/goluboytooth/capture.fifo` (`GBT_CAPTURE_FIFO` overrides the path); raw s16le, mono,
 16 kHz PCM is written to it. Opening it for reading while the bridge is running starts a session:
-the bridge selects the card's `headset-head-unit-msbc` profile (`GBT_CAPTURE_PROFILE` overrides),
-finds the speaker's `bluez_input` source and runs
+the bridge selects the card's `headset-head-unit-cvsd` profile by default
+(`GBT_CAPTURE_PROFILE` overrides), finds the speaker's `bluez_input` source and runs
 `pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into a private raw pipe,
 through `netaudio meter <stream-status>.capture.level` and into the listener pipe. The meter
 forwards the audio bytes unchanged and publishes the capture content level: `capture_rms` is

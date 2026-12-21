@@ -47,12 +47,12 @@ const fake_pactl =
     \\        exit 0
     \\      fi
     \\      if [ "${FAKE_HFP_ONLY:-0}" = 1 ]; then
-    \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: headset-head-unit-msbc\n'
+    \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        headset-head-unit-cvsd: Headset Head Unit (HSP/HFP, codec CVSD) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: headset-head-unit-cvsd\n'
     \\        exit 0
     \\      fi
     \\      prof=a2dp-sink
     \\      [ -n "${FAKE_PROFILE_FILE:-}" ] && [ -f "$FAKE_PROFILE_FILE" ] && prof=$(cat "$FAKE_PROFILE_FILE")
-    \\      printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        a2dp-sink: High Fidelity Playback (A2DP Sink) (sinks: 1, sources: 0, priority: 40, available: yes)\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: %s\n' "$prof"
+    \\      printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        a2dp-sink: High Fidelity Playback (A2DP Sink) (sinks: 1, sources: 0, priority: 40, available: yes)\n        headset-head-unit-cvsd: Headset Head Unit (HSP/HFP, codec CVSD) (sinks: 1, sources: 1, priority: 20, available: yes)\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: %s\n' "$prof"
     \\      exit 0
     \\    fi
     \\    case "$2 $3" in
@@ -255,6 +255,7 @@ const Options = struct {
     meter_share: ?[]const u8 = null,
     meter_time: ?[]const u8 = null,
     meter_stale: bool = false,
+    capture_profile: ?[]const u8 = null,
     args: []const []const u8 = &.{},
 };
 
@@ -295,7 +296,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     if (opts.volume_text) |text| {
         try tmp.dir.writeFile(io, .{ .sub_path = "volume", .data = text });
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = if (opts.hfp_only) "headset-head-unit-msbc\n" else "a2dp-sink\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = if (opts.hfp_only) "headset-head-unit-cvsd\n" else "a2dp-sink\n" });
     const moved = try std.fmt.allocPrint(arena, "{s}/moved", .{root});
     const ticks = try std.fmt.allocPrint(arena, "{s}/ticks", .{root});
     const tick_file = try std.fmt.allocPrint(arena, "{s}/tick", .{root});
@@ -313,6 +314,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("GBT_VOLUME_FILE", volume_file);
     try env.put("FAKE_VOLUME_FILE", volume_file);
     try env.put("GBT_CAPTURE_FIFO", capture_fifo);
+    if (opts.capture_profile) |p| try env.put("GBT_CAPTURE_PROFILE", p);
     try env.put("FAKE_LISTENER_OUT", listener_out);
     try env.put("FAKE_PROFILE_FILE", profile_file);
     try env.put("FAKE_PW_RECORD_PID_FILE", try std.fmt.allocPrint(arena, "{s}/pw-record-pids", .{root}));
@@ -826,7 +828,7 @@ test "stream status names the card profile and reports when a2dp-sink is unavail
         .stop_after_ticks = 2,
     });
     const sh = try parseStream(arena, hfp.stream);
-    try std.testing.expectEqualStrings("headset-head-unit-msbc", sh.card_profile.?);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", sh.card_profile.?);
     try std.testing.expectEqual(@as(?bool, false), sh.a2dp_sink_available);
     try std.testing.expect(sh.linked);
     try std.testing.expect(sh.flowing);
@@ -873,11 +875,38 @@ test "capture listener receives room audio and status publishes the capture targ
     try std.testing.expect(std.mem.endsWith(u8, st.capture_target.?, "capture.fifo"));
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
-    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc") != null);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expectEqual(@as(?bool, true), st.a2dp_sink_available);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd") != null);
     try std.testing.expect(std.mem.find(u8, f.log, "pw-record --target=bluez_input.aa_bb_cc_dd_ee_ff.1 --rate 16000 --channels 1 --format s16 -") != null);
     try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expectEqualStrings("", f.stray);
+}
+
+test "capture selects and reports the default CVSD profile and honors the override" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{ .listener = true, .link_word = "connected\n", .stop_after_ticks = 5 });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: capture profile headset-head-unit-cvsd selected") != null);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+
+    const o = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 5,
+        .capture_profile = "headset-head-unit-msbc",
+    });
+    const so = try parseStream(arena, o.stream);
+    try std.testing.expect(std.mem.find(u8, o.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc") != null);
+    try std.testing.expect(std.mem.find(u8, o.out, "audio: capture profile headset-head-unit-msbc selected") != null);
+    try std.testing.expectEqualStrings("headset-head-unit-msbc", so.card_profile.?);
+    try std.testing.expect(std.mem.find(u8, o.listener, "ROOMSPEECH") != null);
 }
 
 test "capture status reports content level, silent mic and stale reads honestly" {
@@ -1137,7 +1166,7 @@ test "capture listener closing mid-capture restores playback with unreadable car
         .link_word = "connected\n",
     });
     try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
@@ -1169,7 +1198,7 @@ test "capture listener closing mid-capture stops a recorder that ignores EPIPE a
     try std.testing.expect(std.mem.find(u8, f.out, "capture listener disconnected; restoring playback profile") != null);
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
     try std.testing.expect(std.mem.indexOfScalar(u8, f.listener, 0) == null);
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
 }
 
@@ -1193,7 +1222,7 @@ test "capture listener closing mid-capture kills a recorder that ignores TERM an
     try std.testing.expect(std.mem.find(u8, f.out, "capture listener disconnected; restoring playback profile") != null);
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
     try std.testing.expect(std.mem.indexOfScalar(u8, f.listener, 0) == null);
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
 }
 
@@ -1211,7 +1240,7 @@ test "kill -9 restart tries once to restore an unreadable card profile" {
     try std.testing.expectEqualStrings("1\n", f.old_dead);
     try std.testing.expectEqualStrings("0\n", f.pw_live);
     try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
-    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-msbc"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
     try std.testing.expect(!st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
