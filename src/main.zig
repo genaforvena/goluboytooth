@@ -76,17 +76,22 @@ const House = struct {
         return h.bluez.connect();
     }
 
-    pub fn report(h: *House, status: reconcile.Status) void {
+    pub fn report(h: *House, status: reconcile.Status) !void {
         // Written on every pass, not only when the printed status changes, so a stale file heals
         // within one pause and a concurrent reader can never stay stuck on a partial write.
+        var write_failed = false;
         if (h.status_file) |path| {
             const text = statusLine(status);
-            std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = path, .data = text }) catch {};
+            std.Io.Dir.cwd().writeFile(h.io, .{ .sub_path = path, .data = text }) catch {
+                write_failed = true;
+            };
         }
-        if (h.said == status) return;
-        h.said = status;
-        h.out.print("speaker: {s}\n", .{words(status)}) catch {};
-        h.out.flush() catch {};
+        if (h.said != status) {
+            h.said = status;
+            h.out.print("speaker: {s}\n", .{words(status)}) catch {};
+            h.out.flush() catch {};
+        }
+        if (write_failed) return error.StatusFileWriteFailed;
     }
 
     pub fn sleep(h: *House, seconds: u32) !void {
@@ -131,7 +136,7 @@ pub fn main(init: std.process.Init) !u8 {
         .out = &stdout.interface,
     };
     if (call.once) {
-        reconcile.once(&house);
+        reconcile.once(&house) catch return 1;
         return 0;
     }
     reconcile.run(&house);
@@ -151,6 +156,32 @@ test "one-shot and loop arguments are parsed, bad arguments are refused" {
     try std.testing.expect(invocation(&.{ "goluboytooth", "--once" }) == null);
     try std.testing.expect(invocation(&.{ "goluboytooth", "--once", "a", "b", "c" }) == null);
     try std.testing.expect(invocation(&.{ "goluboytooth", "a", "b", "c" }) == null);
+}
+
+test "a status file that cannot be written is an error" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(io, &dir_buf);
+    const dir = dir_buf[0..n];
+    const missing = try std.fs.path.join(std.testing.allocator, &.{ dir, "no-such-dir", "status" });
+    defer std.testing.allocator.free(missing);
+    var out_buf: [128]u8 = undefined;
+    var out = std.Io.Writer.fixed(&out_buf);
+    var house: House = .{
+        .io = io,
+        .file = "unused",
+        .status_file = missing,
+        .bluez = .{ .io = io, .address = "", .buf = &.{} },
+        .out = &out,
+    };
+    try std.testing.expectError(error.StatusFileWriteFailed, house.report(.not_bonded));
+    try std.testing.expectEqualStrings("speaker: not_bonded\n", out_buffered(&out));
+}
+
+fn out_buffered(w: *std.Io.Writer) []const u8 {
+    return w.buffered();
 }
 
 test "the desired state is read from the site file" {

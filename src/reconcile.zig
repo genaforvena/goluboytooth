@@ -54,15 +54,16 @@ pub fn pass(bluez: anytype, wanted: bool) Status {
 }
 
 /// One pass, then return. The wish is asked for afresh; if it cannot be read, nothing is touched.
-pub fn once(bluez: anytype) void {
-    bluez.report(if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown);
+pub fn once(bluez: anytype) !void {
+    const status = if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown;
+    try bluez.report(status);
 }
 
 /// Passes until `sleep` fails, which is how a caller stops the loop. Nothing is cleaned up on the
 /// way out.
 pub fn run(bluez: anytype) void {
     while (true) {
-        once(bluez);
+        once(bluez) catch {};
         bluez.sleep(interval_s) catch return;
     }
 }
@@ -108,7 +109,7 @@ const Fake = struct {
         return true;
     }
 
-    fn report(f: *Fake, status: Status) void {
+    fn report(f: *Fake, status: Status) !void {
         f.reports += 1;
         f.last = status;
         if (status == .connected and f.reported_at == null) f.reported_at = f.now;
@@ -211,16 +212,35 @@ test "radio off then on: connected again within 60 seconds, with nobody touching
 
 test "one pass reports once without sleeping" {
     var f: Fake = .{ .instant = true, .connected_at = 0 };
-    once(&f);
+    try once(&f);
     try std.testing.expectEqual(1, f.reports);
     try std.testing.expectEqual(Status.connected, f.last.?);
     try std.testing.expectEqual(0, f.now);
     try std.testing.expectEqual(0, f.connects);
     var unreadable: Fake = .{ .unreadable = true };
-    once(&unreadable);
+    try once(&unreadable);
     try std.testing.expectEqual(1, unreadable.reports);
     try std.testing.expectEqual(Status.unknown, unreadable.last.?);
     try std.testing.expectEqual(0, unreadable.connects);
+}
+
+test "one pass returns a failed report" {
+    const Failing = struct {
+        fn wanted(_: *@This()) !bool {
+            return true;
+        }
+        fn observe(_: *@This()) !Observed {
+            return error.NoBlueZ;
+        }
+        fn connect(_: *@This()) !void {
+            return error.NoBlueZ;
+        }
+        fn report(_: *@This(), _: Status) !void {
+            return error.StatusFileWriteFailed;
+        }
+    };
+    var f: Failing = .{};
+    try std.testing.expectError(error.StatusFileWriteFailed, once(&f));
 }
 
 test "a connected speaker is left alone" {

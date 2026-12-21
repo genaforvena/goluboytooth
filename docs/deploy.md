@@ -46,9 +46,9 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   State paragraph and [the baseline report](baseline-report.md)).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
   DEVICES.json [STATUS_FILE]` runs one pass (observe, and connect if wanted and not connected),
-  prints `speaker: <state>` to stdout, writes `STATUS_FILE` when given, and exits 0. Without
-  `--once` it loops as the service does. With no arguments or extra arguments it prints usage
-  and exits 3.
+  prints `speaker: <state>` to stdout, writes `STATUS_FILE` when given, and exits 0. If
+  `STATUS_FILE` cannot be written it still prints the state and exits 1. Without `--once` it loops
+  as the service does. With no arguments or extra arguments it prints usage and exits 3.
 
 ## Hub (mesh-home)
 
