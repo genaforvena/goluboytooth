@@ -180,6 +180,41 @@ test "a status file that cannot be written is an error" {
     try std.testing.expectEqualStrings("speaker: not_bonded\n", out_buffered(&out));
 }
 
+test "one pass with an unreadable site file fails without touching the status file" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "status", .data = "connected\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bad.json", .data = "{not json" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "bad-address.json", .data = "{\"speaker\": {\"address\": \"\"}}" });
+    var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const n = try tmp.dir.realPath(io, &dir_buf);
+    const dir = dir_buf[0..n];
+    const status = try std.fs.path.join(std.testing.allocator, &.{ dir, "status" });
+    defer std.testing.allocator.free(status);
+    for ([_][]const u8{ "missing.json", "bad.json", "bad-address.json" }) |name| {
+        const devices = try std.fs.path.join(std.testing.allocator, &.{ dir, name });
+        defer std.testing.allocator.free(devices);
+        var out_buf: [128]u8 = undefined;
+        var out = std.Io.Writer.fixed(&out_buf);
+        var house: House = .{
+            .io = io,
+            .file = devices,
+            .status_file = status,
+            .bluez = .{ .io = io, .address = "", .buf = &.{} },
+            .out = &out,
+        };
+        var failed = false;
+        reconcile.once(&house) catch {
+            failed = true;
+        };
+        try std.testing.expect(failed);
+        const kept = try tmp.dir.readFileAlloc(io, "status", std.testing.allocator, .limited(128));
+        defer std.testing.allocator.free(kept);
+        try std.testing.expectEqualStrings("connected\n", kept);
+    }
+}
+
 fn out_buffered(w: *std.Io.Writer) []const u8 {
     return w.buffered();
 }

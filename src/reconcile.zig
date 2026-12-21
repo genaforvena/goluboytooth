@@ -53,17 +53,23 @@ pub fn pass(bluez: anytype, wanted: bool) Status {
     return if (after.connected) .connected else .unreachable_;
 }
 
-/// One pass, then return. The wish is asked for afresh; if it cannot be read, nothing is touched.
-pub fn once(bluez: anytype) !void {
+/// One pass of the loop: an unreadable wish is reported as UNKNOWN, and nothing is touched.
+fn step(bluez: anytype) !void {
     const status = if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown;
     try bluez.report(status);
+}
+
+/// One pass for `--once`: an unreadable wish is an error, and nothing is reported.
+pub fn once(bluez: anytype) !void {
+    const wanted = try bluez.wanted();
+    try bluez.report(pass(bluez, wanted));
 }
 
 /// Passes until `sleep` fails, which is how a caller stops the loop. Nothing is cleaned up on the
 /// way out.
 pub fn run(bluez: anytype) void {
     while (true) {
-        once(bluez) catch {};
+        step(bluez) catch {};
         bluez.sleep(interval_s) catch return;
     }
 }
@@ -218,9 +224,8 @@ test "one pass reports once without sleeping" {
     try std.testing.expectEqual(0, f.now);
     try std.testing.expectEqual(0, f.connects);
     var unreadable: Fake = .{ .unreadable = true };
-    try once(&unreadable);
-    try std.testing.expectEqual(1, unreadable.reports);
-    try std.testing.expectEqual(Status.unknown, unreadable.last.?);
+    try std.testing.expectError(error.NoFile, once(&unreadable));
+    try std.testing.expectEqual(0, unreadable.reports);
     try std.testing.expectEqual(0, unreadable.connects);
 }
 
@@ -263,6 +268,8 @@ test "with the wish unreadable nothing is touched" {
     var f: Fake = .{ .unreadable = true };
     run(&f);
     try std.testing.expectEqual(0, f.connects);
+    try std.testing.expect(f.reports > 0);
+    try std.testing.expectEqual(Status.unknown, f.last.?);
 }
 
 test "connected is only claimed from an observation" {
