@@ -40,14 +40,15 @@ connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` 
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
 21:41:12Z). The loop restored after each of the three gaps. Live checks: at 2026-12-20 14:00Z
-`link-status` said `connected` and was freshly rewritten (14:00:06Z), `stream-status` reported
-`linked` and `flowing` on the speaker sink at volume 70 (the persisted desired volume), the
-card's active profile was `a2dp-sink`, and the hub's default sink was unchanged. Rechecked at
-22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z and 02:14Z: `link-status` was fresh and
-`connected`, `stream-status` was `linked` and `flowing` on the speaker sink at volume 50 (the
-persisted desired volume, so it changed since 14:00Z), `capture_flowing` was true, and the
-default sink was still unchanged. At 02:14Z the card was on `headset-head-unit-msbc` with a
-`cat` listener and its `pw-record` attached to `capture.fifo` (not owned by this checkout);
+`link-status` said `connected` and was freshly rewritten
+(14:00:06Z), `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the
+persisted desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink
+was unchanged. Rechecked at 22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z and 02:50Z:
+`link-status` was fresh and `connected`, `stream-status` was `linked` and `flowing` on the speaker
+sink at volume 50 (the persisted desired volume, so it changed since 14:00Z), `capture_flowing`
+was true, and the default sink was still unchanged. At 02:50Z the card was on
+`headset-head-unit-msbc`, the HFP output sink read 50% on its `mono` channel, and a `cat`
+listener with its `pw-record` was attached to `capture.fifo` (not owned by this checkout);
 listeners come and go, and the bridge logs each close with `capture listener disconnected;
 restoring playback profile` and the `a2dp-sink` restore that follows.
 
