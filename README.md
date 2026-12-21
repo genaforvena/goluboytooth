@@ -47,24 +47,17 @@ connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` 
 09:33Z with `connected` 16 s later, and again `UNKNOWN (unreachable)` at 2026-12-19 21:36Z with
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
-21:41:12Z). The loop restored after each of the three gaps. Live checks: at 2026-12-20 14:00Z
-`link-status` said `connected` and was freshly rewritten
-(14:00:06Z), `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the
-persisted desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink
-was unchanged. Rechecked at 22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z, 02:50Z,
-09:45Z, 17:29Z, 18:06Z, 18:47Z, 19:25Z and 21:31Z: `link-status` was fresh and `connected` (the loop
-process alive), `stream-status` was `linked` and `flowing` on the speaker sink at volume 50 (the
-persisted desired volume, so it changed since 14:00Z), `capture_flowing` was true, and the default
-sink was still unchanged. At 02:50Z the card was on
-`headset-head-unit-msbc`, the HFP output sink read 50% on its `mono` channel, and a `cat`
-listener with its `pw-record` was attached to `capture.fifo` (not owned by this checkout);
-listeners come and go, and the bridge logs each close with `capture listener disconnected;
-restoring playback profile` and the `a2dp-sink` restore that follows.
-
-Playback during capture uses the mono HFP output sink. A bounded HFP profile probe at 2026-12-19
-23:35Z confirmed the silent capture source and that `gbt-audio` relinks the stream back to the
-speaker sink after returning to `a2dp-sink`; the capture gap still hides the link's earlier
-history.
+21:41:12Z).
+Live checks since 2026-12-20 14:00Z repeat every few hours and stay healthy: at each of 22:06Z,
+22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z, 02:50Z, 09:45Z, 17:29Z, 18:06Z, 18:47Z,
+19:25Z, 21:31Z and 22:01Z `link-status` was fresh and `connected` (the loop process alive),
+`stream-status` was `linked` and `flowing` on the speaker sink, and the hub's default sink was
+unchanged; volume was 50 (the persisted desired volume) from at least 17:29Z, 70 at 14:00Z. The
+card was `headset-head-unit-msbc` at 02:50Z, with a `cat` listener attached to `capture.fifo` (not
+owned by this checkout) and the HFP output sink at 50% on its `mono` channel; listeners come and go,
+and the bridge logs each close with `capture listener disconnected; restoring playback profile`
+and the `a2dp-sink` restore that follows. At 22:01Z the card was `headset-head-unit-cvsd`, capture
+was flowing (RMS 68), and `a2dp-sink` was available.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.
