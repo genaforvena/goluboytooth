@@ -17,7 +17,8 @@ fallback microphone. The bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the card's active
-`card_profile` and `a2dp_sink_available` (null when unreadable). The breaker attacked
+`card_profile` and `a2dp_sink_available` (each null when the card or its profile list cannot be
+read). The breaker attacked
 it with early listener closes, `kill -9` of an attached listener and of the bridge mid-capture,
 an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
 no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
