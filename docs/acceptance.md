@@ -31,6 +31,7 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 | 4.7 | An actual Windows computer plays to the speaker through the hub and the playback is recorded (real Windows PC exercise) | owner |
 | 4.8 | The connect loop CLI has a documented one-shot mode (`goluboytooth --once DEVICES.json [STATUS_FILE]`) that runs one pass, prints the speaker state and exits; it exits non-zero when `STATUS_FILE` cannot be written or `DEVICES.json` cannot be read or parsed (leaving `STATUS_FILE` untouched); with no arguments or extra arguments, or with any argument starting with `-` other than a leading `--once`, it prints usage and exits non-zero | verified |
 | 4.9 | The audio bridge's machine-readable stream status names the bonded card's active profile and whether its `a2dp-sink` profile is available (null when the card or profile cannot be read), so a card that lost A2DP while the link stays up is observable from `stream-status`, not only stderr | verified |
+| 4.10 | The audio bridge publishes the capture stream's content level in `stream-status`: `capture_rms` (0..32768 RMS of the s16 samples in the last half-second window) and `capture_nonzero_share` (integer percent 0..100 of nonzero samples), both null when capture is not flowing or the meter reading is missing, malformed or older than 3 s, so a flowing but digitally silent microphone reads RMS 0 instead of only `capture_flowing: true` | landed |
 | 5.1 | Every distinct failure seen so far replays as a test with no radio | verified |
 | 6.1 | Decision, from the recorded failures, on whether to replace BlueZ with our own stack; a raw-radio spike needs a dedicated dongle | owner |
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |
@@ -59,5 +60,6 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 4.6 | `windows sender cross-builds to a PE32+ console executable`; `bounded receive times out on silence and receives a datagram`; `sender command streams on a healthy route and exits zero` |
 | 4.8 | `one pass reports once without sleeping`; `one pass returns a failed report`; `one-shot and loop arguments are parsed, bad arguments are refused`; `a status file that cannot be written is an error`; `one pass with an unreadable site file fails without touching the status file` |
 | 4.9 | `stream status names the card profile and reports when a2dp-sink is unavailable` |
+| 4.10 | `capture status reports content level, silent mic and stale reads honestly`; `capture meter computes rms and nonzero share across split reads` |
 | 5.1 | 17 tests in `src/btsnoop.zig` carry a comment naming `Breaker`, `Builder`, `Novice` or a date, and 12 tests are named `breaker: …` (11 in `src/netaudio.zig`, one `breaker fuzz: …` in `src/btsnoop.zig`); the filter `breaker` prints `All 13 tests passed` because it also matches the root test. With no radio, so `zig build test` |
 

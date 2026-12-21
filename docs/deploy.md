@@ -36,7 +36,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   streams raw s16le mono 16 kHz from the speaker's `bluez_input` source, switching the card to
   `headset-head-unit-msbc` while a listener is attached and restoring `a2dp-sink` when it closes;
   playback keeps moving back to the speaker sink. `stream-status` carries `capture_device`,
-  `capture_target`, `capture_flowing` and `capture_error` (see the Hub section below).
+  `capture_target`, `capture_flowing`, `capture_error`, `capture_rms` and
+  `capture_nonzero_share` (see the Hub section below).
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
@@ -136,7 +137,14 @@ The bridge also owns the Bose capture path (row 4.5). Its stable listener target
 16 kHz PCM is written to it. Opening it for reading while the bridge is running starts a session:
 the bridge selects the card's `headset-head-unit-msbc` profile (`GBT_CAPTURE_PROFILE` overrides),
 finds the speaker's `bluez_input` source and runs
-`pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into the pipe. Closing the
+`pw-record --target=<source> --rate 16000 --channels 1 --format s16 -` into a private raw pipe,
+through `netaudio meter <stream-status>.capture.level` and into the listener pipe. The meter
+forwards the audio bytes unchanged and publishes the capture content level: `capture_rms` is
+the root mean square of the s16 samples in the last half-second window (0..32768, so a
+digitally silent microphone is 0) and `capture_nonzero_share` is the integer percent of those
+samples that were not zero (0..100). Both fields are null when capture is not flowing or the
+level reading is missing, malformed or older than 3 s, so a flowing but silent microphone is
+visible in `stream-status` instead of only `capture_flowing: true`. Closing the
 pipe ends the capture process and restores the `a2dp-sink` profile; the normal playback monitor
 keeps the stream on the speaker sink across the profile change and reconnect, so the speaker is
 never left unplayable. While a capture listener is attached the card is in the HFP profile, so
@@ -166,7 +174,9 @@ The JSON stream status adds `capture_device` (numeric PipeWire source id of the 
 created), `capture_flowing` (true only while the capture process has been observed alive with a
 matching source; a just-started or failed process is never reported flowing), and `capture_error`
 (null when idle or healthy, otherwise `capture_target_failed`, `profile_switch_failed`,
-`no_capture_source`, or `capture_failed`). As with the rest of the file, a missing status file or
+`no_capture_source`, or `capture_failed`), `capture_rms` and `capture_nonzero_share` (the
+capture content level from `netaudio meter`; null when capture is not flowing or the reading is
+stale). As with the rest of the file, a missing status file or
 one whose `written` timestamp is older than 30 seconds is UNKNOWN/RED for capture state too.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
@@ -364,7 +374,8 @@ the client pipeline pointing at `127.0.0.1 47990`.
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
 7. Capture (row 4.5): with the units and status `connected`, start `cat
    ~/.config/goluboytooth/capture.fifo > /tmp/room.raw` and speak near the speaker; check that
-   `stream-status` shows a numeric `capture_device` and `capture_flowing` true, that playback
+   `stream-status` shows a numeric `capture_device`, `capture_flowing` true, a positive
+   `capture_rms` and a nonzero `capture_nonzero_share`, that playback
    remains linked to the speaker sink after the profile switch, and that `room.raw` contains
    non-silent speech (not just the ~0.5 s startup transient). Stop `cat`; the bridge logs the
    profile restore and `stream-status` returns to the idle/null capture fields.

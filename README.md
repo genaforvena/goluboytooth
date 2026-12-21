@@ -16,7 +16,9 @@ HFP speech on this host is still unverified (below), so in practice Mishe's ears
 fallback microphone. The bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-msbc` on
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
-`capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the card's active
+`capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the capture
+content level `capture_rms` and `capture_nonzero_share` (null when idle or stale, so a flowing
+but digitally silent microphone reads RMS 0), and the card's active
 `card_profile` and `a2dp_sink_available` (each null when the card or its profile list cannot be
 read; a bridge installed before these fields existed shows neither until `install-hub.sh` and an
 audio-unit restart run, see [Deploying](docs/deploy.md#hub-mesh-home)). The breaker attacked

@@ -160,6 +160,15 @@ const fake_pw_record =
 const fake_netaudio =
     \\#!/bin/sh
     \\printf 'netaudio %s\n' "$*" >> "$FAKE_LOG"
+    \\if [ "$1" = "meter" ]; then
+    \\  if [ -n "${FAKE_METER_RMS:-}" ]; then
+    \\    t=$(date +%s)
+    \\    [ "${FAKE_METER_STALE:-0}" = 1 ] && t=$((t - 60))
+    \\    printf '%s %s %s\n' "$t" "$FAKE_METER_RMS" "${FAKE_METER_SHARE:-0}" > "$2.tmp" &&
+    \\      mv "$2.tmp" "$2"
+    \\  fi
+    \\  exec cat
+    \\fi
     \\while :; do
     \\  printf 'x' || exit 0
     \\  /bin/sleep 0.05
@@ -241,6 +250,9 @@ const Options = struct {
     mid_close: bool = false,
     pw_record_stubborn: bool = false,
     pw_record_ignore_term: bool = false,
+    meter_rms: ?[]const u8 = null,
+    meter_share: ?[]const u8 = null,
+    meter_stale: bool = false,
     args: []const []const u8 = &.{},
 };
 
@@ -305,6 +317,11 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_PW_RECORD_FAIL", if (opts.capture_fail) "1" else "0");
     try env.put("FAKE_PW_RECORD_STUBBORN", if (opts.pw_record_stubborn) "1" else "0");
     try env.put("FAKE_PW_RECORD_IGNORE_TERM", if (opts.pw_record_ignore_term) "1" else "0");
+    if (opts.meter_rms) |rms| {
+        try env.put("FAKE_METER_RMS", rms);
+        try env.put("FAKE_METER_SHARE", opts.meter_share orelse "0");
+        if (opts.meter_stale) try env.put("FAKE_METER_STALE", "1");
+    }
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
     try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
@@ -671,6 +688,8 @@ const StreamStatus = struct {
     capture_target: ?[]const u8 = null,
     capture_flowing: bool = false,
     capture_error: ?[]const u8 = null,
+    capture_rms: ?u32 = null,
+    capture_nonzero_share: ?u32 = null,
     card_profile: ?[]const u8 = null,
     a2dp_sink_available: ?bool = null,
 };
@@ -856,6 +875,62 @@ test "capture listener receives room audio and status publishes the capture targ
     try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expectEqualStrings("", f.stray);
+}
+
+test "capture status reports content level, silent mic and stale reads honestly" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // A fresh meter reading while capture flows: room audio has a nonzero RMS and share.
+    const live = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 5,
+        .meter_rms = "412",
+        .meter_share = "73",
+    });
+    const st = try parseStream(arena, live.stream);
+    try std.testing.expect(std.mem.find(u8, live.listener, "ROOMSPEECH") != null);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?u32, 412), st.capture_rms);
+    try std.testing.expectEqual(@as(?u32, 73), st.capture_nonzero_share);
+    try std.testing.expect(std.mem.find(u8, live.log, "netaudio meter ") != null);
+
+    // The microphone pipeline can be flowing while the samples are digital silence; the level
+    // must show zero instead of hiding behind capture_flowing true.
+    const silent = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 5,
+        .meter_rms = "0",
+        .meter_share = "0",
+    });
+    const ss = try parseStream(arena, silent.stream);
+    try std.testing.expect(ss.capture_flowing);
+    try std.testing.expectEqual(@as(?u32, 0), ss.capture_rms);
+    try std.testing.expectEqual(@as(?u32, 0), ss.capture_nonzero_share);
+
+    // A stale level file is UNKNOWN (null), even while capture flows.
+    const stale = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 5,
+        .meter_rms = "412",
+        .meter_share = "73",
+        .meter_stale = true,
+    });
+    const so = try parseStream(arena, stale.stream);
+    try std.testing.expect(so.capture_flowing);
+    try std.testing.expectEqual(@as(?u32, null), so.capture_rms);
+    try std.testing.expectEqual(@as(?u32, null), so.capture_nonzero_share);
+
+    // Idle capture has no content reading.
+    const idle = try runBridge(arena, .{ .link_word = "connected\n", .stop_after_ticks = 2 });
+    const si = try parseStream(arena, idle.stream);
+    try std.testing.expect(!si.capture_flowing);
+    try std.testing.expectEqual(@as(?u32, null), si.capture_rms);
+    try std.testing.expectEqual(@as(?u32, null), si.capture_nonzero_share);
 }
 
 test "mono HFP sink volume is read and reported during capture" {

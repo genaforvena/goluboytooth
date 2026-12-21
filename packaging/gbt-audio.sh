@@ -39,6 +39,8 @@ capreq="${streamfile}.capture.$$"
 capgo="${streamfile}.capture-go.$$"
 capexit="${streamfile}.capture-exit.$$"
 cap_pid_file="${streamfile}.capture.pid"
+capraw="${streamfile}.capture.raw"
+caplevel="${streamfile}.capture.level"
 caperr="${TMPDIR:-/tmp}/gbt-capture-err.$$"
 capture_target=""
 capture_target_ok=0
@@ -52,6 +54,8 @@ blind_restore_done=0
 st_capture_device=""
 st_capture_flowing=0
 st_capture_error=""
+st_capture_rms=""
+st_capture_nonzero_share=""
 card=""
 mkdir -p "$(dirname "$streamfile")" 2>/dev/null || true
 cleanup() {
@@ -69,7 +73,7 @@ cleanup() {
     pactl set-card-profile "$card" "$playback_profile" 2>/dev/null || true
     switched_profile=0
   fi
-  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capexit" "$caperr" "$cap_pid_file"
+  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
@@ -302,7 +306,8 @@ reap_orphan_capture() {
 }
 
 # Own one capture session in a background subshell. Opening the FIFO for writing blocks until a
-# listener opens it; the same descriptor is then handed to pw-record. A vanished reader is
+# listener opens it; the same descriptor is then handed to the capture meter, which forwards
+# pw-record's bytes into it while publishing the capture content level. A vanished reader is
 # detected with a zero-byte non-blocking open of the FIFO (GNU dd oflag=nonblock fails with
 # ENXIO when no reader exists), so no probe bytes ever enter the audio stream. The waiter stops
 # the recorder with TERM and escalates to KILL after one second, records exit status 141 for a
@@ -312,39 +317,54 @@ start_capture_waiter() {
   [ "$capture_target_ok" = 1 ] || return 0
   (
     child=""
+    rec=""
     # Terminate a recorder and bound the wait: a recorder that ignores TERM must not wedge the
-    # waiter (and the bridge waiting on it) forever.
+    # waiter (and the bridge waiting on it) forever. An already-dead zombie is reaped at once.
     stop_child() {
       p=$1
       [ -n "$p" ] || return 0
       kill "$p" 2>/dev/null || true
       n=0
       while kill -0 "$p" 2>/dev/null; do
+        st=""
+        [ -r "/proc/$p/stat" ] && read -r _ _ st _ < "/proc/$p/stat" 2>/dev/null
+        [ "$st" = Z ] && break
         [ "$n" -ge 10 ] && break
         sleep 0.1 2>/dev/null || true
         n=$((n + 1))
       done
       if kill -0 "$p" 2>/dev/null; then
-        kill -9 "$p" 2>/dev/null || true
+        st=""
+        [ -r "/proc/$p/stat" ] && read -r _ _ st _ < "/proc/$p/stat" 2>/dev/null
+        [ "$st" = Z ] || kill -9 "$p" 2>/dev/null || true
       fi
       wait "$p" 2>/dev/null || true
     }
     on_term() {
-      # A TERM to the waiter is the bridge reaping a killed session: kill the recorder
-      # immediately so the waiter cannot die first and leave it orphaned.
+      # A TERM to the waiter is the bridge reaping a killed session: kill the meter and the
+      # recorder immediately so the waiter cannot die first and leave either orphaned.
       if [ -n "$child" ]; then
         kill -9 "$child" 2>/dev/null || true
         wait "$child" 2>/dev/null || true
         child=""
       fi
-      rm -f "$cap_pid_file" "$capgo" 2>/dev/null || true
+      if [ -n "$rec" ]; then
+        kill -9 "$rec" 2>/dev/null || true
+        wait "$rec" 2>/dev/null || true
+        rec=""
+      fi
+      rm -f "$cap_pid_file" "$capgo" "$capraw" "$caplevel" 2>/dev/null || true
       exit 0
     }
     trap 'on_term' TERM INT
-    exec 3>"$capturefifo" || { rm -f "$cap_pid_file" 2>/dev/null || true; exit 0; }
+    # One private raw pipe carries pw-record's bytes to the meter, which forwards them to the
+    # listener unchanged while publishing the capture content level.
+    rm -f "$capraw" 2>/dev/null || true
+    mkfifo "$capraw" 2>/dev/null || true
+    exec 3>"$capturefifo" || { rm -f "$capraw" "$cap_pid_file" 2>/dev/null || true; exit 0; }
     : > "$capreq" 2>/dev/null || {
       exec 3>&-
-      rm -f "$cap_pid_file" 2>/dev/null || true
+      rm -f "$capraw" "$cap_pid_file" 2>/dev/null || true
       exit 0
     }
     # Reader presence without writing to the FIFO: O_WRONLY|O_NONBLOCK open succeeds while a
@@ -359,7 +379,7 @@ start_capture_waiter() {
     while :; do
       while [ ! -f "$capgo" ]; do
         if ! listener_present; then
-          rm -f "$capreq" "$cap_pid_file" 2>/dev/null || true
+          rm -f "$capreq" "$cap_pid_file" "$capraw" 2>/dev/null || true
           exec 3>&-
           exit 0
         fi
@@ -368,32 +388,42 @@ start_capture_waiter() {
       IFS= read -r src_name < "$capgo" 2>/dev/null || src_name=""
       rm -f "$capgo" 2>/dev/null || true
       if [ -z "$src_name" ]; then
-        rm -f "$capreq" "$cap_pid_file" 2>/dev/null || true
+        rm -f "$capreq" "$cap_pid_file" "$capraw" 2>/dev/null || true
         exec 3>&-
         exit 0
       fi
-      pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - >&3 2>>"$caperr" &
+      # A new session starts with no level reading; the first fresh window comes from this
+      # recorder, never from the previous session.
+      rm -f "$caplevel" 2>/dev/null || true
+      pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - > "$capraw" 2>>"$caperr" &
+      rec=$!
+      "$bin" meter "$caplevel" < "$capraw" >&3 2>>"$caperr" &
       child=$!
       listener_gone=0
       while kill -0 "$child" 2>/dev/null; do
         sleep 0.1 2>/dev/null || true
         if ! listener_present; then
           listener_gone=1
-          stop_child "$child"
           break
         fi
       done
       if [ "$listener_gone" = 1 ]; then
+        stop_child "$child"
+        child=""
+        stop_child "$rec"
+        rec=""
         rc=141
       else
         wait "$child"
         rc=$?
+        child=""
+        stop_child "$rec"
+        rec=""
       fi
-      child=""
       printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
       if [ "$rc" = 141 ]; then
         exec 3>&-
-        rm -f "$cap_pid_file" 2>/dev/null || true
+        rm -f "$cap_pid_file" "$capraw" "$caplevel" 2>/dev/null || true
         exit 0
       fi
     done
@@ -424,7 +454,7 @@ manage_capture() {
         cap_just_started=0
         cap_src_id=""
         blind_restore_done=0
-        rm -f "$capexit" "$caperr" "$capgo" 2>/dev/null || true
+        rm -f "$capexit" "$caperr" "$capgo" "$caplevel" 2>/dev/null || true
       fi
     fi
     restore_playback_profile || true
@@ -445,7 +475,7 @@ manage_capture() {
       cap_src_id=""
       blind_restore_done=0
       echo "audio: capture listener disconnected; restoring playback profile"
-      rm -f "$capreq" "$capgo" 2>/dev/null || true
+      rm -f "$capreq" "$capgo" "$caplevel" 2>/dev/null || true
       restore_playback_profile || true
       rm -f "$capexit" "$caperr" 2>/dev/null || true
       st_capture_error=""
@@ -459,7 +489,7 @@ manage_capture() {
     st_capture_error="capture_failed"
     # The waiter still holds the open FIFO, so the listener stays attached; the next tick
     # reissues the recording on the same descriptor rather than restoring playback underneath.
-    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     return 0
   fi
   if [ -z "$cap_pid" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
@@ -469,7 +499,7 @@ manage_capture() {
     cap_just_started=0
     cap_src_id=""
     blind_restore_done=0
-    rm -f "$capreq" "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    rm -f "$capreq" "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     start_capture_waiter
     line=$(capture_source)
     if [ -n "$line" ]; then st_capture_device="${line%% *}"; fi
@@ -514,7 +544,7 @@ manage_capture() {
     cap_just_started=0
     cap_src_id=""
     blind_restore_done=0
-    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     st_capture_error="no_capture_source"
     return 0
   fi
@@ -528,7 +558,7 @@ manage_capture() {
     cap_just_started=0
     cap_src_id=""
     blind_restore_done=0
-    rm -f "$capgo" "$capexit" "$caperr" 2>/dev/null || true
+    rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     return 0
   fi
   if [ "$cap_just_started" = 1 ]; then
@@ -546,6 +576,28 @@ vol_json() {
     0|[1-9]|[1-9][0-9]|100) printf '%s' "$1" ;;
     *) printf 'null' ;;
   esac
+}
+
+# Read the capture content level published by the meter, only when fresh (<= 3 s). A missing,
+# malformed or stale level file leaves both fields null: never a guess at the microphone level.
+read_level() {
+  st_capture_rms=""
+  st_capture_nonzero_share=""
+  [ -r "$caplevel" ] || return 0
+  lv_t=""
+  lv_rms=""
+  lv_share=""
+  read -r lv_t lv_rms lv_share _ < "$caplevel" 2>/dev/null || return 0
+  case "$lv_t" in ''|*[!0-9]*) return 0 ;; esac
+  case "$lv_rms" in ''|*[!0-9]*) return 0 ;; esac
+  case "$lv_share" in ''|*[!0-9]*) return 0 ;; esac
+  now=$(date +%s)
+  age=$((now - lv_t))
+  [ "$age" -ge 0 ] && [ "$age" -le 3 ] || return 0
+  [ "$lv_rms" -le 32768 ] || return 0
+  [ "$lv_share" -le 100 ] || return 0
+  st_capture_rms="$lv_rms"
+  st_capture_nonzero_share="$lv_share"
 }
 
 # Atomically replace the machine-readable stream status file: render a sibling temp file and
@@ -593,6 +645,13 @@ publish_status() {
       '') printf 'null' ;;
       *) printf '"%s"' "$st_capture_error" ;;
     esac
+    st_capture_rms=""
+    st_capture_nonzero_share=""
+    if [ "$cf" = true ]; then read_level; fi
+    printf ',"capture_rms":'
+    if [ -n "$st_capture_rms" ]; then printf '%s' "$st_capture_rms"; else printf 'null'; fi
+    printf ',"capture_nonzero_share":'
+    if [ -n "$st_capture_nonzero_share" ]; then printf '%s' "$st_capture_nonzero_share"; else printf 'null'; fi
     printf ',"card_profile":'
     str_json "$(card_profile)"
     printf ',"a2dp_sink_available":'

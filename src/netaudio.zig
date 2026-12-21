@@ -1036,6 +1036,113 @@ pub fn writeVolume(io: Io, path: []const u8, volume: u8) !void {
     try atomic.replace(io);
 }
 
+/// Samples (s16le mono at the bridge's 16 kHz capture rate) summarized in one content-level
+/// window: half a second.
+pub const meter_window_samples: u32 = 8000;
+
+/// Content level of the bridge's mono s16le capture stream. `rms` is the root mean square of
+/// the s16 samples in the window (0..32768); `nonzero_share` is the integer percent of those
+/// samples that were not zero (0..100).
+pub const Level = struct {
+    rms: u32,
+    nonzero_share: u32,
+};
+
+/// Filters the capture bytes on their way to a listener and computes a content level over each
+/// window. A digital-silent microphone yields rms 0; ordinary room speech in the HFP stream
+/// measured RMS in the hundreds and a nonzero share near 100.
+pub const Meter = struct {
+    pending: ?u8 = null,
+    samples: u64 = 0,
+    nonzero: u64 = 0,
+    sum_squares: u64 = 0,
+    completed: ?Level = null,
+
+    pub fn feed(m: *Meter, data: []const u8) void {
+        var i: usize = 0;
+        if (m.pending) |lo| {
+            if (data.len == 0) return;
+            m.addSample(lo, data[0]);
+            m.pending = null;
+            i = 1;
+        }
+        while (i + 1 < data.len) : (i += 2) {
+            m.addSample(data[i], data[i + 1]);
+        }
+        if (i < data.len) m.pending = data[i];
+    }
+
+    pub fn take(m: *Meter) ?Level {
+        const level = m.completed;
+        m.completed = null;
+        return level;
+    }
+
+    /// Summarize a trailing partial window at end of stream (a lone odd byte is dropped).
+    pub fn flush(m: *Meter) ?Level {
+        m.pending = null;
+        if (m.samples == 0) return null;
+        return m.finishWindow();
+    }
+
+    fn addSample(m: *Meter, lo: u8, hi: u8) void {
+        const raw: u16 = @as(u16, lo) | (@as(u16, hi) << 8);
+        const v: i64 = @as(i16, @bitCast(raw));
+        m.samples += 1;
+        if (v != 0) m.nonzero += 1;
+        m.sum_squares += @intCast(v * v);
+        if (m.samples == meter_window_samples) m.completed = m.finishWindow();
+    }
+
+    fn finishWindow(m: *Meter) Level {
+        const n = m.samples;
+        var rms: u32 = 0;
+        if (n > 0) {
+            const mean = @as(f64, @floatFromInt(m.sum_squares)) / @as(f64, @floatFromInt(n));
+            const rounded: u32 = @intFromFloat(@sqrt(mean) + 0.5);
+            rms = @min(rounded, 32768);
+        }
+        const share: u32 = if (n > 0) @intCast(@min(@as(u64, 100), (m.nonzero * 100 + n / 2) / n)) else 0;
+        m.samples = 0;
+        m.nonzero = 0;
+        m.sum_squares = 0;
+        return .{ .rms = rms, .nonzero_share = share };
+    }
+};
+
+fn writeLevel(io: Io, path: []const u8, level: Level) void {
+    const now_s: i64 = @intCast(@divTrunc(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
+    var line_buf: [64]u8 = undefined;
+    const line = std.fmt.bufPrint(&line_buf, "{d} {d} {d}\n", .{ now_s, level.rms, level.nonzero_share }) catch return;
+    var atomic = std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true, .make_path = true }) catch return;
+    defer atomic.deinit(io);
+    atomic.file.writeStreamingAll(io, line) catch return;
+    atomic.replace(io) catch return;
+}
+
+/// `netaudio meter LEVEL_FILE`: copy stdin to stdout unchanged while publishing the latest
+/// window's content level to LEVEL_FILE. The bridge puts this between pw-record and the capture
+/// FIFO so a flowing but silent microphone is visible in stream-status.
+pub fn runMeter(io: Io, level_path: []const u8) !u8 {
+    var meter: Meter = .{};
+    var reader_buf: [2048]u8 = undefined;
+    var reader = std.Io.File.stdin().reader(io, &reader_buf);
+    var read_buf: [2048]u8 = undefined;
+    var write_buf: [2048]u8 = undefined;
+    var writer = std.Io.File.stdout().writer(io, &write_buf);
+    while (true) {
+        const n = reader.interface.readSliceShort(&read_buf) catch return 1;
+        if (n == 0) break;
+        const chunk = read_buf[0..n];
+        writer.interface.writeAll(chunk) catch return 141;
+        writer.interface.flush() catch return 141;
+        meter.feed(chunk);
+        if (meter.take()) |level| writeLevel(io, level_path, level);
+    }
+    if (meter.flush()) |level| writeLevel(io, level_path, level);
+    return 0;
+}
+
 /// Read raw inter-leaved s16le stereo frames from `in` and send them as paced datagrams, each
 /// carrying one read of up to 10 ms (the final one may be shorter).
 pub fn sendStream(io: Io, socket: *const Io.net.Socket, dest: *const Io.net.IpAddress, in: *Io.Reader) !void {
@@ -1123,6 +1230,9 @@ pub fn main(init: std.process.Init) !u8 {
         try stdout.interface.print("{d}\n", .{v});
         try stdout.interface.flush();
         return 0;
+    }
+    if (args.len == 3 and std.mem.eql(u8, args[1], "meter")) {
+        return try runMeter(init.io, args[2]);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "send") and (args.len == 3 or args.len == 4)) {
         const port: u16 = if (args.len == 4)
@@ -2602,4 +2712,55 @@ test "volume control: parse, default fallback, and atomic replace" {
         }
         try std.testing.expectEqual(@as(usize, 1), seen);
     }
+}
+
+fn meterTestFill(buf: []u8, count: usize, value: i16, fill_count: usize, fill_value: i16) void {
+    for (0..count) |i| {
+        const v: i16 = if (i < fill_count) fill_value else value;
+        std.mem.writeInt(i16, buf[i * 2 ..][0..2], v, .little);
+    }
+}
+
+test "capture meter computes rms and nonzero share across split reads" {
+    const window_bytes = meter_window_samples * 2;
+    var data: [window_bytes]u8 = undefined;
+    var meter: Meter = .{};
+
+    // Half-second window of constant 1000: RMS 1000, every sample nonzero. Feeding odd-sized
+    // chunks splits the final sample across reads; the meter must carry the byte.
+    meterTestFill(&data, meter_window_samples, 1000, meter_window_samples, 1000);
+    var got: ?Level = null;
+    var off: usize = 0;
+    while (off < data.len) {
+        const n = @min(@as(usize, 1023), data.len - off);
+        meter.feed(data[off..][0..n]);
+        off += n;
+        if (meter.take()) |level| got = level;
+    }
+    try std.testing.expectEqual(@as(?Level, .{ .rms = 1000, .nonzero_share = 100 }), got);
+
+    // A quarter of the next window at 2000 and the rest zero: RMS 1000, share 25 percent.
+    meterTestFill(&data, meter_window_samples, 0, 2000, 2000);
+    meter.feed(&data);
+    try std.testing.expectEqual(@as(?Level, .{ .rms = 1000, .nonzero_share = 25 }), meter.take());
+
+    // Digital silence is visibly zero, not an absent reading.
+    meterTestFill(&data, meter_window_samples, 0, 0, 0);
+    meter.feed(&data);
+    try std.testing.expectEqual(@as(?Level, .{ .rms = 0, .nonzero_share = 0 }), meter.take());
+
+    // Full-scale negative samples clamp to 32768.
+    var full: [4]u8 = undefined;
+    std.mem.writeInt(i16, full[0..2], -32768, .little);
+    std.mem.writeInt(i16, full[2..4], -32768, .little);
+    meter.feed(&full);
+    try std.testing.expectEqual(@as(?Level, .{ .rms = 32768, .nonzero_share = 100 }), meter.flush());
+
+    // A trailing partial window is summarized at end of stream; a lone byte is dropped.
+    var tail: [4]u8 = undefined;
+    std.mem.writeInt(i16, tail[0..2], 100, .little);
+    std.mem.writeInt(i16, tail[2..4], 0, .little);
+    meter.feed(&tail);
+    meter.feed(&.{0x7f});
+    try std.testing.expectEqual(@as(?Level, .{ .rms = 71, .nonzero_share = 50 }), meter.flush());
 }
