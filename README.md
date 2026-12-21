@@ -43,13 +43,13 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 `~/.config/goluboytooth/link-status` said `connected` and was freshly rewritten (14:00:06Z),
 `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the persisted
 desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink was
-unchanged. Checked again at 22:06Z, 22:51Z, 22:59Z and 23:35Z: `link-status` was fresh and
-`connected`, `stream-status` was `linked` and `flowing` on the speaker sink at volume 50 (the
-persisted desired volume, so it changed since 14:00Z), `capture_flowing` was true, and the default
-sink was still unchanged. The card was on `headset-head-unit-msbc` because a capture listener
-attached to `capture.fifo` was open (not owned by this checkout); listeners come and go, and the
-bridge logs each close with `capture listener disconnected; restoring playback profile` and the
-`a2dp-sink` restore that follows.
+unchanged. Checked again at 22:06Z, 22:51Z, 22:59Z, 23:35Z and 2026-12-21 00:07Z: `link-status`
+was fresh and `connected`, `stream-status` was `linked` and `flowing` on the speaker sink at
+volume 50 (the persisted desired volume, so it changed since 14:00Z), `capture_flowing` was true,
+and the default sink was still unchanged. The card was on `headset-head-unit-msbc` because a
+capture listener attached to `capture.fifo` was open (not owned by this checkout); listeners come
+and go, and the bridge logs each close with `capture listener disconnected; restoring playback
+profile` and the `a2dp-sink` restore that follows.
 
 Playback during capture uses the mono HFP output sink. A bounded HFP profile probe at 2026-12-19
 23:35Z confirmed the silent capture source and that `gbt-audio` relinks the stream back to the
