@@ -64,6 +64,12 @@ This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mo
 `goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
 not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
 
+`gbt-audio` takes no arguments: any argument (including `--help` or a mistyped option) prints
+`usage: gbt-audio (takes no arguments; runs the hub audio bridge)` and exits 3 before touching
+PipeWire, the capture FIFO or the status files, so a probe cannot start a second bridge beside
+`goluboytooth-audio.service`; for a one-shot status read use
+`goluboytooth --once DEVICES.json [STATUS_FILE]` above.
+
 `gbt-audio` runs as it was installed: after updating the repository, re-run `install-hub.sh` and
 restart the audio unit (`systemctl --user restart goluboytooth-audio.service`) so a fixed bridge
 script is the one running. Observed 2026-12-20: the unit had run since 15:15Z, before the 15:56Z

@@ -73,7 +73,8 @@ has the hub install, the client commands (including Windows) and the hardware ch
 - Another computer plays to the speaker over the network without knowing it is Bluetooth, with a
   5-second buffer across link gaps. The sender cross-compiles for Windows and macOS.
 - The bridge owns the speaker capture path (`~/.config/goluboytooth/capture.fifo`), keeps playback
-  on the speaker sink, and publishes link, stream and capture state in `stream-status`.
+  on the speaker sink, and publishes link, stream and capture state in `stream-status`. `gbt-audio`
+  takes no arguments: any argument (including `--help`) prints usage and exits 3 before starting.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass; `goluboytooth --once DEVICES.json [STATUS_FILE]` prints the state
   and exits after one pass (exit 1 if `STATUS_FILE` cannot be written or `DEVICES.json` cannot

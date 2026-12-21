@@ -19,6 +19,7 @@ const Fixture = struct {
     after_profile: []const u8,
     after_stream: []const u8,
     after_pw_live: []const u8,
+    code: u8,
 };
 
 const fake_pactl =
@@ -240,6 +241,7 @@ const Options = struct {
     mid_close: bool = false,
     pw_record_stubborn: bool = false,
     pw_record_ignore_term: bool = false,
+    args: []const []const u8 = &.{},
 };
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
@@ -355,6 +357,10 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             } } });
         }
     }
+    const base_argv = try arena.alloc([]const u8, 2 + opts.args.len);
+    base_argv[0] = "/bin/sh";
+    base_argv[1] = "packaging/gbt-audio.sh";
+    @memcpy(base_argv[2..], opts.args);
     const result = if (opts.crash_restart)
         try std.process.run(arena, io, .{
             .argv = &.{
@@ -473,10 +479,14 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         })
     else
         try std.process.run(arena, io, .{
-            .argv = &.{ "/bin/sh", "packaging/gbt-audio.sh" },
+            .argv = base_argv,
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
         });
+    const code: u8 = switch (result.term) {
+        .exited => |c| c,
+        else => 255,
+    };
     var stray: []const u8 = "";
     var dir = try tmp.dir.openDir(io, ".", .{ .iterate = true });
     defer dir.close(io);
@@ -486,9 +496,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     }
     return .{
         .out = result.stdout,
-        .log = try tmp.dir.readFileAlloc(io, "log", arena, .limited(1 << 20)),
+        .log = tmp.dir.readFileAlloc(io, "log", arena, .limited(1 << 20)) catch "",
         .state = tmp.dir.readFileAlloc(io, "state", arena, .limited(1 << 20)) catch "",
-        .sleep_log = try tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)),
+        .sleep_log = tmp.dir.readFileAlloc(io, "sleep-log", arena, .limited(1 << 20)) catch "",
         .volume = tmp.dir.readFileAlloc(io, "sink-volume", arena, .limited(1 << 20)) catch "",
         .stream = tmp.dir.readFileAlloc(io, "stream-status", arena, .limited(1 << 20)) catch "",
         .listener = tmp.dir.readFileAlloc(io, "listener", arena, .limited(1 << 20)) catch "",
@@ -501,6 +511,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .after_profile = tmp.dir.readFileAlloc(io, "stream-status.after-profile", arena, .limited(1 << 20)) catch "",
         .after_stream = tmp.dir.readFileAlloc(io, "stream-status.after-stream", arena, .limited(1 << 20)) catch "",
         .after_pw_live = tmp.dir.readFileAlloc(io, "stream-status.after-pw-live", arena, .limited(1 << 20)) catch "",
+        .code = code,
     };
 }
 
@@ -520,6 +531,23 @@ test "default-sink fallback is moved to the speaker sink and logged" {
     try std.testing.expect(std.mem.find(u8, f.log, "default-sink") == null);
 
     try std.testing.expectEqualStrings("99 3735\n", f.state);
+}
+
+test "gbt-audio prints usage and exits on any argument without starting a bridge" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    for ([_][]const u8{ "--help", "stream-status" }) |arg| {
+        const f = try runBridge(arena, .{ .args = &.{arg} });
+        try std.testing.expectEqual(@as(u8, 3), f.code);
+        try std.testing.expectEqualStrings(
+            "usage: gbt-audio (takes no arguments; runs the hub audio bridge)\n",
+            f.out,
+        );
+        try std.testing.expectEqualStrings("", f.log);
+        try std.testing.expectEqualStrings("", f.stream);
+    }
 }
 
 test "a stream that cannot be moved is restarted, never reported linked" {

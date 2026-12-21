@@ -2,6 +2,14 @@
 # Hub audio path: UDP receiver -> PipeWire playback to the BlueZ speaker sink only.
 # Never changes or targets the default output. Prints no device address.
 set -u
+# Takes no arguments. Any argument (--help, an unknown option, a stray word) must print usage
+# and exit before touching PipeWire, the FIFO or status files: otherwise a probe or a typo
+# starts a second bridge beside goluboytooth-audio.service, racing its recorder and status.
+# The service runs it bare; for status use `goluboytooth --once DEVICES.json [STATUS_FILE]`.
+if [ "$#" -gt 0 ]; then
+    printf '%s\n' "usage: gbt-audio (takes no arguments; runs the hub audio bridge)"
+    exit 3
+fi
 status="${GBT_LINK_STATUS:-$HOME/.config/goluboytooth/link-status}"
 port="${GBT_PORT:-47990}"
 bin="${GBT_NETAUDIO:-$HOME/.local/bin/netaudio}"
