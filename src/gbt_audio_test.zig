@@ -28,6 +28,7 @@ const fake_pactl =
     \\  set-card-profile)
     \\    # pactl entity names are case-sensitive: a lower-case name fails.
     \\    [ "$2" = bluez_card.AA_BB_CC_DD_EE_FF ] || exit 1
+    \\    if [ "${FAKE_HFP_ONLY:-0}" = 1 ] && [ "$3" = a2dp-sink ]; then exit 1; fi
     \\    [ -n "${FAKE_PROFILE_FILE:-}" ] && printf '%s\n' "$3" > "$FAKE_PROFILE_FILE"
     \\    ;;
     \\  list)
@@ -36,9 +37,13 @@ const fake_pactl =
     \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n'
     \\        exit 0
     \\      fi
+    \\      if [ "${FAKE_HFP_ONLY:-0}" = 1 ]; then
+    \\        printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: headset-head-unit-msbc\n'
+    \\        exit 0
+    \\      fi
     \\      prof=a2dp-sink
     \\      [ -n "${FAKE_PROFILE_FILE:-}" ] && [ -f "$FAKE_PROFILE_FILE" ] && prof=$(cat "$FAKE_PROFILE_FILE")
-    \\      printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Active Profile: %s\n' "$prof"
+    \\      printf 'Card #70002\n    Name: bluez_card.AA_BB_CC_DD_EE_FF\n    Profiles:\n        a2dp-sink: High Fidelity Playback (A2DP Sink) (sinks: 1, sources: 0, priority: 40, available: yes)\n        headset-head-unit-msbc: Headset Head Unit (HSP/HFP, codec mSBC) (sinks: 1, sources: 1, priority: 20, available: yes)\n    Active Profile: %s\n' "$prof"
     \\      exit 0
     \\    fi
     \\    case "$2 $3" in
@@ -221,6 +226,7 @@ const Options = struct {
     capture_fail: bool = false,
     no_source: bool = false,
     card_profile_unreadable: bool = false,
+    hfp_only: bool = false,
     mid_close: bool = false,
     pw_record_stubborn: bool = false,
     pw_record_ignore_term: bool = false,
@@ -263,7 +269,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     if (opts.volume_text) |text| {
         try tmp.dir.writeFile(io, .{ .sub_path = "volume", .data = text });
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = "a2dp-sink\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = if (opts.hfp_only) "headset-head-unit-msbc\n" else "a2dp-sink\n" });
     const moved = try std.fmt.allocPrint(arena, "{s}/moved", .{root});
     const ticks = try std.fmt.allocPrint(arena, "{s}/ticks", .{root});
     const tick_file = try std.fmt.allocPrint(arena, "{s}/tick", .{root});
@@ -289,6 +295,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_PW_RECORD_IGNORE_TERM", if (opts.pw_record_ignore_term) "1" else "0");
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
+    try env.put("FAKE_HFP_ONLY", if (opts.hfp_only) "1" else "0");
     if (opts.restart_change) |text| {
         try env.put("FAKE_RESTART_VOLUME", text);
         try env.put("FAKE_RESTART_COUNT", restart_count);
@@ -624,6 +631,8 @@ const StreamStatus = struct {
     capture_target: ?[]const u8 = null,
     capture_flowing: bool = false,
     capture_error: ?[]const u8 = null,
+    card_profile: ?[]const u8 = null,
+    a2dp_sink_available: ?bool = null,
 };
 
 fn parseStream(arena: std.mem.Allocator, text: []const u8) !StreamStatus {
@@ -645,6 +654,8 @@ test "stream status reports the linked route, flowing state and fresh write time
     try std.testing.expect(st.flowing);
     try std.testing.expectEqual(@as(?u8, 35), st.volume);
     try std.testing.expectEqual(@as(?[]const u8, null), st.@"error");
+    try std.testing.expectEqualStrings("a2dp-sink", st.card_profile.?);
+    try std.testing.expectEqual(@as(?bool, true), st.a2dp_sink_available);
     const now_ns = std.Io.Timestamp.now(std.testing.io, .real).nanoseconds;
     const now: i64 = @intCast(@divTrunc(now_ns, std.time.ns_per_s));
     try std.testing.expect(st.written <= now and now - st.written <= 30);
@@ -740,6 +751,32 @@ test "stream status ignores an out-of-range volume readback" {
     try std.testing.expectEqual(@as(?u8, null), st.volume);
     try std.testing.expect(std.mem.find(u8, f.stream, "999") == null);
     try std.testing.expect(std.mem.find(u8, f.stream, "\"volume\":null") != null);
+}
+
+test "stream status names the card profile and reports when a2dp-sink is unavailable" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const hfp = try runBridge(arena, .{
+        .hfp_only = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 2,
+    });
+    const sh = try parseStream(arena, hfp.stream);
+    try std.testing.expectEqualStrings("headset-head-unit-msbc", sh.card_profile.?);
+    try std.testing.expectEqual(@as(?bool, false), sh.a2dp_sink_available);
+    try std.testing.expect(sh.linked);
+    try std.testing.expect(sh.flowing);
+
+    const unreadable = try runBridge(arena, .{
+        .card_profile_unreadable = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 2,
+    });
+    const su = try parseStream(arena, unreadable.stream);
+    try std.testing.expectEqual(@as(?[]const u8, null), su.card_profile);
+    try std.testing.expectEqual(@as(?bool, null), su.a2dp_sink_available);
 }
 
 test "capture listener receives room audio and status publishes the capture target" {

@@ -202,6 +202,26 @@ card_profile() {
     }'
 }
 
+# Print "yes" or "no" for whether the card offers an available a2dp-sink profile, or
+# nothing when the card or that profile entry cannot be read.
+card_a2dp_available() {
+  [ -n "$card" ] || return 0
+  pactl list cards 2>/dev/null | awk -v c="$card" '
+    index(tolower($0), "name: " tolower(c)) > 0 { found = 1; next }
+    found && /^[ \t]*Card #/ { exit }
+    found && /^[ \t]*Profiles:/ { in_profiles = 1; next }
+    found && /^[ \t]*Active Profile:/ { exit }
+    in_profiles && /^[ \t]*a2dp-sink:/ {
+      saw = 1
+      if ($0 ~ /available:[ \t]*yes/) print "yes"
+      else if ($0 ~ /available:[ \t]*no/) print "no"
+      exit
+    }
+    END {
+      if (found && in_profiles && !saw) print "no"
+    }'
+}
+
 # Restore the playback profile whenever observation shows the card is not on it. This is
 # idempotent, so a restart after kill -9 recovers a card left on the capture profile.
 restore_playback_profile() {
@@ -563,6 +583,14 @@ publish_status() {
     case "$st_capture_error" in
       '') printf 'null' ;;
       *) printf '"%s"' "$st_capture_error" ;;
+    esac
+    printf ',"card_profile":'
+    str_json "$(card_profile)"
+    printf ',"a2dp_sink_available":'
+    case "$(card_a2dp_available)" in
+      yes) printf 'true' ;;
+      no) printf 'false' ;;
+      *) printf 'null' ;;
     esac
     printf '}\n'
   } > "$stream_tmp" 2>/dev/null || { rm -f "$stream_tmp" 2>/dev/null; return 0; }

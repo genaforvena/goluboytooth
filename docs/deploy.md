@@ -119,7 +119,10 @@ is fresh `connected`; false means the stream is not draining), `volume` (observe
 percentage 0..100, out-of-range or non-numeric readbacks are null), and `error` (the last route/send error code: `no_speaker_sink`,
 `move_failed`, `move_back_failed`, `stream_missing`, `stream_vanished`, `pipeline_stopped` or
 `pipeline_error`, cleared to null once the stream is linked and healthy; it never reports
-`linked` or `flowing` while the stream is on another sink). The old `link-status` file stays
+`linked` or `flowing` while the stream is on another sink), `card_profile` (the bonded card's
+active profile, or null when unreadable), and `a2dp_sink_available` (true/false whether the card
+offers an available `a2dp-sink` profile, or null when the card or its profile list is unreadable).
+The old `link-status` file stays
 unchanged for compatibility and is still passed to `netaudio receive`.
 The bridge also owns the Bose capture path (row 4.5). Its stable listener target is the named pipe
 `~/.config/goluboytooth/capture.fifo` (`GBT_CAPTURE_FIFO` overrides the path); raw s16le, mono,
