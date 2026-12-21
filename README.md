@@ -43,10 +43,10 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 `link-status` said `connected` and was freshly rewritten
 (14:00:06Z), `stream-status` reported `linked` and `flowing` on the speaker sink at volume 70 (the
 persisted desired volume), the card's active profile was `a2dp-sink`, and the hub's default sink
-was unchanged. Rechecked at 22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z and 02:50Z:
-`link-status` was fresh and `connected`, `stream-status` was `linked` and `flowing` on the speaker
-sink at volume 50 (the persisted desired volume, so it changed since 14:00Z), `capture_flowing`
-was true, and the default sink was still unchanged. At 02:50Z the card was on
+was unchanged. Rechecked at 22:06Z, 22:51Z, 22:59Z, 23:35Z, 2026-12-21 00:07Z, 02:14Z, 02:50Z and
+09:45Z: `link-status` was fresh and `connected`, `stream-status` was `linked` and `flowing` on the
+speaker sink at volume 50 (the persisted desired volume, so it changed since 14:00Z),
+`capture_flowing` was true, and the default sink was still unchanged. At 02:50Z the card was on
 `headset-head-unit-msbc`, the HFP output sink read 50% on its `mono` channel, and a `cat`
 listener with its `pw-record` was attached to `capture.fifo` (not owned by this checkout);
 listeners come and go, and the bridge logs each close with `capture listener disconnected;
