@@ -72,7 +72,8 @@ has the hub install, the client commands (including Windows) and the hardware ch
 - The bridge owns the speaker capture path (`~/.config/goluboytooth/capture.fifo`), keeps playback
   on the speaker sink, and publishes link, stream and capture state in `stream-status`.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
-  `link-status` every pass. Its history since the capture stopped at 2026-12-17 07:16Z is mostly
+  `link-status` every pass; `goluboytooth --once DEVICES.json [STATUS_FILE]` prints the state
+  and exits after one pass. Its history since the capture stopped at 2026-12-17 07:16Z is mostly
   UNKNOWN; the journal shows the link gaps (see State above).
 
 ## Tests

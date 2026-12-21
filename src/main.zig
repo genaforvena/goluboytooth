@@ -1,5 +1,8 @@
 //! `goluboytooth DEVICES.json`: keep the speaker named in the site file connected.
 //!
+//! `goluboytooth --once DEVICES.json [STATUS_FILE]` runs one pass, prints the speaker state and
+//! exits instead of looping.
+//!
 //! The desired state is that file:
 //!
 //!     {"speaker": {"address": "..", "wanted": true}}
@@ -91,25 +94,63 @@ const House = struct {
     }
 };
 
+pub const Invocation = struct {
+    once: bool,
+    file: []const u8,
+    status_file: ?[]const u8,
+};
+
+/// `goluboytooth [--once] DEVICES.json [STATUS_FILE]`. Null means the arguments are unusable.
+pub fn invocation(args: []const []const u8) ?Invocation {
+    var at: usize = 1;
+    var once = false;
+    if (at < args.len and std.mem.eql(u8, args[at], "--once")) {
+        once = true;
+        at += 1;
+    }
+    const rest = args.len - at;
+    if (rest != 1 and rest != 2) return null;
+    return .{ .once = once, .file = args[at], .status_file = if (rest == 2) args[at + 1] else null };
+}
+
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [256]u8 = undefined;
     var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    if (args.len != 2 and args.len != 3) {
-        try stdout.interface.writeAll("usage: goluboytooth DEVICES.json [STATUS_FILE]\n");
+    const call = invocation(args) orelse {
+        try stdout.interface.writeAll("usage: goluboytooth [--once] DEVICES.json [STATUS_FILE]\n");
         try stdout.interface.flush();
         return 3;
-    }
+    };
     const replies = try init.arena.allocator().alloc(u8, 256 * 1024);
     var house: House = .{
         .io = init.io,
-        .file = args[1],
-        .status_file = if (args.len == 3) args[2] else null,
+        .file = call.file,
+        .status_file = call.status_file,
         .bluez = .{ .io = init.io, .address = "", .buf = replies },
         .out = &stdout.interface,
     };
+    if (call.once) {
+        reconcile.once(&house);
+        return 0;
+    }
     reconcile.run(&house);
     return 0;
+}
+
+test "one-shot and loop arguments are parsed, bad arguments are refused" {
+    const looped = invocation(&.{ "goluboytooth", "devices.json" }).?;
+    try std.testing.expect(!looped.once);
+    try std.testing.expectEqualStrings("devices.json", looped.file);
+    try std.testing.expect(looped.status_file == null);
+    const one = invocation(&.{ "goluboytooth", "--once", "devices.json", "link-status" }).?;
+    try std.testing.expect(one.once);
+    try std.testing.expectEqualStrings("devices.json", one.file);
+    try std.testing.expectEqualStrings("link-status", one.status_file.?);
+    try std.testing.expect(invocation(&.{"goluboytooth"}) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "--once" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "--once", "a", "b", "c" }) == null);
+    try std.testing.expect(invocation(&.{ "goluboytooth", "a", "b", "c" }) == null);
 }
 
 test "the desired state is read from the site file" {

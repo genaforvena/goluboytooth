@@ -53,12 +53,16 @@ pub fn pass(bluez: anytype, wanted: bool) Status {
     return if (after.connected) .connected else .unreachable_;
 }
 
+/// One pass, then return. The wish is asked for afresh; if it cannot be read, nothing is touched.
+pub fn once(bluez: anytype) void {
+    bluez.report(if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown);
+}
+
 /// Passes until `sleep` fails, which is how a caller stops the loop. Nothing is cleaned up on the
 /// way out.
 pub fn run(bluez: anytype) void {
     while (true) {
-        // The wish is asked for afresh too; if it cannot be read, nothing is touched.
-        bluez.report(if (bluez.wanted()) |w| pass(bluez, w) else |_| .unknown);
+        once(bluez);
         bluez.sleep(interval_s) catch return;
     }
 }
@@ -203,6 +207,20 @@ test "radio off then on: connected again within 60 seconds, with nobody touching
     run(&f);
     try std.testing.expect(f.connects > connects_before);
     try std.testing.expect(f.reported_at.? - on <= 60);
+}
+
+test "one pass reports once without sleeping" {
+    var f: Fake = .{ .instant = true, .connected_at = 0 };
+    once(&f);
+    try std.testing.expectEqual(1, f.reports);
+    try std.testing.expectEqual(Status.connected, f.last.?);
+    try std.testing.expectEqual(0, f.now);
+    try std.testing.expectEqual(0, f.connects);
+    var unreadable: Fake = .{ .unreadable = true };
+    once(&unreadable);
+    try std.testing.expectEqual(1, unreadable.reports);
+    try std.testing.expectEqual(Status.unknown, unreadable.last.?);
+    try std.testing.expectEqual(0, unreadable.connects);
 }
 
 test "a connected speaker is left alone" {
