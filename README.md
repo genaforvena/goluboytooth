@@ -18,7 +18,8 @@ fallback microphone. The bridge-owned FIFO capture target
 open and restores `a2dp-sink` on close while playback relinks, and `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the card's active
 `card_profile` and `a2dp_sink_available` (each null when the card or its profile list cannot be
-read). The breaker attacked
+read; a bridge installed before these fields existed shows neither until `install-hub.sh` and an
+audio-unit restart run, see [Deploying](docs/deploy.md#hub-mesh-home)). The breaker attacked
 it with early listener closes, `kill -9` of an attached listener and of the bridge mid-capture,
 an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
 no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
