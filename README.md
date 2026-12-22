@@ -48,15 +48,15 @@ connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` 
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
 21:41:12Z).
-Live checks since 2026-12-20 14:00Z repeat every few hours (25 through 2026-12-22 04:47Z) and
+Live checks since 2026-12-20 14:00Z repeat every few hours (26 through 2026-12-22 05:22Z) and
 stay healthy: each saw `link-status` fresh and `connected` (the loop process alive),
 `stream-status` `linked` and `flowing` on the speaker sink, and the hub's default sink
 unchanged; volume was 50 (the persisted desired volume) from at least 2026-12-21 17:29Z, 70 at
 14:00Z. The card was `headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached to
 `capture.fifo` (not owned by this checkout); listeners come and go, and the bridge logs each
 close with `capture listener disconnected; restoring playback profile` and the `a2dp-sink`
-restore that follows. At 04:47Z on 2026-12-22 the speaker sink was 891584, the card was
-`headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 22, nonzero 89%), and
+restore that follows. At 05:22Z on 2026-12-22 the speaker sink was 905785, the card was
+`headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 171, nonzero 96%), and
 `a2dp-sink` was available. Earlier timestamps are in git history.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
