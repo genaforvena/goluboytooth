@@ -51,16 +51,17 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks since 2026-12-20 14:00Z repeat every few hours (33 through 2026-12-22 14:19Z) and
 stay healthy: each saw `link-status` fresh and `connected` (the loop process alive),
 `stream-status` `linked` and `flowing` on the speaker sink, and the hub's default sink
-unchanged; volume was 50 (the persisted desired volume) from at least 2026-12-21 17:29Z, 70 at
-14:00Z. The card was `headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached to
-`capture.fifo` (not owned by this checkout); listeners come and go, and the bridge logs each
-close with `capture listener disconnected; restoring playback profile` and the `a2dp-sink`
-restore that follows. At 14:19Z on 2026-12-22 the speaker sink was 1091595 (it had been 987594 at 09:34Z), the card was
-`headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 10, nonzero 96%) and
-`a2dp-sink` was available; volume stayed 50 and the default sink was still the S/PDIF output. At
-09:34Z the speaker sink was 987594 (it had been 979882 at 08:59Z), the card was
-`headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 43, nonzero 99%), and
-`a2dp-sink` was available. Earlier timestamps are in git history.
+unchanged. The one late check, 2026-12-22 19:41Z, saw the same link and stream, with the card
+on `a2dp-sink` and no capture listener. Volume follows the persisted desired volume
+(`~/.config/goluboytooth/volume`: 50 earlier, 40 since 2026-12-22 16:37Z). The card was
+`headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached to `capture.fifo` (not
+owned by this checkout); listeners come and go, and the bridge logs each close with
+`capture listener disconnected; restoring playback profile` and the `a2dp-sink` restore that
+follows. At 14:19Z on 2026-12-22 the speaker sink was 1091595 (it had been 987594 at 09:34Z), the
+card was `headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 10, nonzero
+96%) and `a2dp-sink` was available. At 09:34Z the speaker sink was 987594 (it had been 979882 at
+08:59Z), capture was flowing (RMS 43, nonzero 99%), and `a2dp-sink` was available. Earlier
+timestamps are in git history.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.
@@ -81,8 +82,9 @@ has the hub install, the client commands (including Windows) and the hardware ch
   `link-status` every pass; `goluboytooth --once DEVICES.json [STATUS_FILE]` prints the state
   and exits after one pass (exit 1 if `STATUS_FILE` cannot be written or `DEVICES.json` cannot
   be read or parsed; an unreadable site file leaves `STATUS_FILE` untouched; any argument starting
-  with `-` other than `--once` is refused with usage and exit 3). Its history since the capture stopped at 2026-12-17 07:16Z is mostly
-  UNKNOWN; the journal shows the link gaps (see State above).
+  with `-` other than `--once` is refused with usage and exit 3). Its history since the capture
+  stopped at 2026-12-17 07:16Z is mostly UNKNOWN; the journal shows the link gaps (see State
+  above).
 
 ## Tests
 
