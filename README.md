@@ -51,8 +51,8 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-23 05:21Z, saw the same link and stream (speaker sink 1398816), with the card on
-`a2dp-sink`, `a2dp-sink` available, capture idle (not flowing, no capture error) and no
+2026-12-23 07:19Z, saw the same link and stream (speaker sink 1445397, volume 40), with the card
+on `a2dp-sink`, `a2dp-sink` available, capture idle (not flowing, no capture error) and no
 capture listener. Volume follows the persisted desired volume
 (`~/.config/goluboytooth/volume`: 50 earlier, 40 since 2026-12-22 16:37Z). At 14:19Z on
 2026-12-22 a listener was attached: the card was `headset-head-unit-cvsd`, capture was
