@@ -48,16 +48,17 @@ connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` 
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
 21:41:12Z).
-Live checks since 2026-12-20 14:00Z repeat every few hours (33 through 2026-12-22 14:19Z) and
-stay healthy: each saw `link-status` fresh and `connected` (the loop process alive),
-`stream-status` `linked` and `flowing` on the speaker sink, and the hub's default sink
-unchanged. The one late check, 2026-12-22 19:41Z, saw the same link and stream, with the card
-on `a2dp-sink` and no capture listener. Volume follows the persisted desired volume
-(`~/.config/goluboytooth/volume`: 50 earlier, 40 since 2026-12-22 16:37Z). The card was
-`headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached to `capture.fifo` (not
-owned by this checkout); listeners come and go, and the bridge logs each close with
-`capture listener disconnected; restoring playback profile` and the `a2dp-sink` restore that
-follows. At 14:19Z on 2026-12-22 the speaker sink was 1091595 (it had been 987594 at 09:34Z), the
+Live checks since 2026-12-20 14:00Z repeat every few hours (33 through 2026-12-22 14:19Z, and
+2026-12-23 04:44Z) and stay healthy: each saw `link-status` fresh and `connected` (the loop
+process alive), `stream-status` `linked` and `flowing` on the speaker sink, and the hub's
+default sink unchanged. The late checks, 2026-12-22 19:41Z and 2026-12-23 04:44Z, saw the same
+link and stream, with the card on `a2dp-sink` and no capture listener. Volume follows the
+persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40 since 2026-12-22
+16:37Z). The card was `headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached
+to `capture.fifo` (not owned by this checkout); listeners come and go, and the bridge logs
+each close with `capture listener disconnected; restoring playback profile` and the
+`a2dp-sink` restore that follows. At 14:19Z on 2026-12-22 the speaker sink was 1091595 (it
+had been 987594 at 09:34Z), the
 card was `headset-head-unit-cvsd` (an attached listener), capture was flowing (RMS 10, nonzero
 96%) and `a2dp-sink` was available. At 09:34Z the speaker sink was 987594 (it had been 979882 at
 08:59Z), capture was flowing (RMS 43, nonzero 99%), and `a2dp-sink` was available. Earlier
