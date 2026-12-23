@@ -173,7 +173,8 @@ ends (not every monitor tick), so a card stranded by `kill -9` is not left unpla
 read does not cause repeated profile calls. A normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
-`cat ~/.config/goluboytooth/capture.fifo > room.raw` (one listener; the pipe is not broadcast).
+`cat ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` (one listener; the pipe is
+not broadcast; a multi-hundred-MB sample under `/tmp` stalls the root drive, so keep it on the spare one).
 The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
 `bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be
 created), `capture_flowing` (true only while the capture process has been observed alive with a
@@ -379,8 +380,7 @@ the client pipeline pointing at `127.0.0.1 47990`.
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
 7. Capture (row 4.5): with the units and status `connected`, start `cat
    ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` and speak near the speaker;
-   check that
-   `capture_rms` and a nonzero `capture_nonzero_share`, that playback
+   check that `capture_rms` and `capture_nonzero_share` are nonzero, that playback
    remains linked to the speaker sink after the profile switch, and that `room.raw` contains
    non-silent speech (not just the ~0.5 s startup transient). Stop `cat`; the bridge logs the
    profile restore and `stream-status` returns to the idle/null capture fields.
