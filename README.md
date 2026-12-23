@@ -53,7 +53,7 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-23 12:00Z, saw the same link and stream (speaker sink 1445397, volume 40, battery
+2026-12-23 12:36Z, saw the same link and stream (speaker sink 1445397, volume 40, battery
 100%), with the card on `a2dp-sink`, `a2dp-sink` available and capture idle (not flowing, no
 capture error); the idle capture waiter is blocked opening the FIFO for writing until a
 listener opens it.
