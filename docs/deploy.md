@@ -44,9 +44,11 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
-  status is only the last pass, but at 2026-12-19 19:07Z the loop process was alive and the
-  status file was freshly rewritten, so the link was up then. Its history since the capture
-  stopped at 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
+  status is only the last pass, so a check also needs the file's age and the process: a live
+  check at 2026-12-23 06:01Z saw the loop process alive, `link-status` rewritten that minute,
+  `stream-status` fresh with the stream linked and flowing on the speaker sink, and
+  `bluetoothctl info` showing the speaker connected. Its history since the capture stopped at
+  2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
   State paragraph and [the baseline report](baseline-report.md)).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
   DEVICES.json [STATUS_FILE]` runs one pass (observe, and connect if wanted and not connected),
@@ -376,8 +378,8 @@ the client pipeline pointing at `127.0.0.1 47990`.
 6. Short link gap (row 4.1): while sending, switch the speaker off for a few seconds (less than
    the 5-second buffer) and on again; the buffered audio should continue without a skip.
 7. Capture (row 4.5): with the units and status `connected`, start `cat
-   ~/.config/goluboytooth/capture.fifo > /tmp/room.raw` and speak near the speaker; check that
-   `stream-status` shows a numeric `capture_device`, `capture_flowing` true, a positive
+   ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` and speak near the speaker;
+   check that
    `capture_rms` and a nonzero `capture_nonzero_share`, that playback
    remains linked to the speaker sink after the profile switch, and that `room.raw` contains
    non-silent speech (not just the ~0.5 s startup transient). Stop `cat`; the bridge logs the
