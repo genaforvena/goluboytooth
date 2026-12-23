@@ -813,7 +813,7 @@ test "stream status ignores an out-of-range volume readback" {
     try std.testing.expect(st.linked);
     try std.testing.expect(st.flowing);
     try std.testing.expectEqual(@as(?u8, null), st.volume);
-    try std.testing.expect(std.mem.find(u8, f.stream, "999") == null);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.@"error");
     try std.testing.expect(std.mem.find(u8, f.stream, "\"volume\":null") != null);
 }
 
