@@ -1589,8 +1589,8 @@ test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in or
     var sink_buf: [8 * 1024 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
 
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47991) };
-    var server = try UdpServer.bind(io, addr, &sink, &link, Link.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &link, Link.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
 
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
@@ -1905,9 +1905,10 @@ test "sender paces at the audio rate, not half speed" {
     defer std.testing.allocator.free(audio);
     @memset(audio, 7);
     var reader: Io.Reader = .fixed(audio);
-    const recv_addr: Io.net.IpAddress = .{ .ip4 = .loopback(47995) };
-    const recv_sock = try recv_addr.bind(io, .{ .mode = .dgram });
+    const ephemeral: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const recv_sock = try ephemeral.bind(io, .{ .mode = .dgram });
     defer recv_sock.close(io);
+    const recv_addr = recv_sock.address;
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender_sock = try sender_addr.bind(io, .{ .mode = .dgram });
     defer sender_sock.close(io);
@@ -1921,7 +1922,6 @@ test "sender paces at the audio rate, not half speed" {
 
 test "oversized UDP datagram is rejected, emits nothing and does not advance seq" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47996) };
     var sink_buf: [256 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const AlwaysUp = struct {
@@ -1930,7 +1930,8 @@ test "oversized UDP datagram is rejected, emits nothing and does not advance seq
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, AlwaysUp.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, AlwaysUp.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
 
     var storage: [64 * 1024]u8 = undefined;
@@ -1977,7 +1978,6 @@ test "oversized UDP datagram is rejected, emits nothing and does not advance seq
 
 test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47997) };
     var sink_buf: [512 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -1986,7 +1986,8 @@ test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2021,7 +2022,6 @@ test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
 
 test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47999) };
     var sink_buf: [512 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2030,7 +2030,8 @@ test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2068,7 +2069,6 @@ test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
 
 test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datagrams" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48001) };
     var sink_buf: [512 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2077,7 +2077,8 @@ test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datag
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2121,7 +2122,6 @@ test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datag
 
 test "prebuffer: two sequential restarted sender clips both play" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48002) };
     var sink_buf: [512 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2130,7 +2130,8 @@ test "prebuffer: two sequential restarted sender clips both play" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2174,7 +2175,6 @@ test "prebuffer: two sequential restarted sender clips both play" {
 
 test "prebuffer: restarted sender within idle flush keeps both clips" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48003) };
     var sink_buf: [512 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2183,7 +2183,8 @@ test "prebuffer: restarted sender within idle flush keeps both clips" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2228,7 +2229,6 @@ test "prebuffer: restarted sender within idle flush keeps both clips" {
 
 test "prebuffer: a 1x live stream loses no frames" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(47998) };
     var sink_buf: [1024 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2237,7 +2237,8 @@ test "prebuffer: a 1x live stream loses no frames" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [buffer_s * sample_rate * channels * 2]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2322,7 +2323,6 @@ fn writeVolumeMany(io: Io, path: []const u8, volume: u8, failed: *bool) void {
 
 test "sender readiness probe succeeds on a healthy route" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48004) };
     var sink_buf: [64 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2331,7 +2331,8 @@ test "sender readiness probe succeeds on a healthy route" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [64 * 1024]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2354,7 +2355,6 @@ test "sender readiness probe succeeds on a healthy route" {
 
 test "sender readiness probe reports a route that is not ready" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48005) };
     var sink_buf: [64 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Down = struct {
@@ -2363,7 +2363,8 @@ test "sender readiness probe reports a route that is not ready" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Down.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Down.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [64 * 1024]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2384,10 +2385,11 @@ test "sender readiness probe reports a route that is not ready" {
 
 test "sender readiness probe times out within its bound" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48006) };
     // A bound socket that never answers: the hub is absent, not refusing with an ICMP error.
-    const silent = try addr.bind(io, .{ .mode = .dgram });
+    const ephemeral: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent = try ephemeral.bind(io, .{ .mode = .dgram });
     defer silent.close(io);
+    const addr = silent.address;
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
     defer sender.close(io);
@@ -2402,7 +2404,6 @@ test "sender readiness probe times out within its bound" {
 
 test "sender command streams on a healthy route and exits zero" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48007) };
     var sink_buf: [64 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2411,7 +2412,8 @@ test "sender command streams on a healthy route and exits zero" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [64 * 1024]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2428,7 +2430,7 @@ test "sender command streams on a healthy route and exits zero" {
     var reader: Io.Reader = .fixed(&audio);
     var err_buf: [256]u8 = undefined;
     var err: Io.Writer = .fixed(&err_buf);
-    const rc = try runSend(io, "127.0.0.1", 48007, &reader, &err, 500, 25);
+    const rc = try runSend(io, "127.0.0.1", addr.getPort(), &reader, &err, 500, 25);
     try std.testing.expectEqual(@as(u8, 0), rc);
     try std.testing.expectEqualStrings("", err.buffered());
     try io.sleep(.fromMilliseconds(20), .awake);
@@ -2448,7 +2450,6 @@ test "sender command reports an invalid host with one line" {
 
 test "sender command reports a not-ready route with one line" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48008) };
     var sink_buf: [64 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Down = struct {
@@ -2457,7 +2458,8 @@ test "sender command reports a not-ready route with one line" {
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Down.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Down.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [64 * 1024]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2473,7 +2475,7 @@ test "sender command reports a not-ready route with one line" {
     var reader: Io.Reader = .fixed("");
     var err_buf: [256]u8 = undefined;
     var err: Io.Writer = .fixed(&err_buf);
-    const rc = try runSend(io, "127.0.0.1", 48008, &reader, &err, 500, 25);
+    const rc = try runSend(io, "127.0.0.1", addr.getPort(), &reader, &err, 500, 25);
     try std.testing.expectEqual(@as(u8, 1), rc);
     try std.testing.expectEqualStrings(send_not_ready_error, err.buffered());
 }
@@ -2496,15 +2498,15 @@ test "sender command reports a send error as the timeout line within its bound" 
 
 test "sender command reports a silent hub with the timeout line within its bound" {
     const io = std.testing.io;
-    const silent_addr: Io.net.IpAddress = .{ .ip4 = .loopback(48009) };
-    const silent = try silent_addr.bind(io, .{ .mode = .dgram });
+    const ephemeral: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const silent = try ephemeral.bind(io, .{ .mode = .dgram });
     defer silent.close(io);
 
     var reader: Io.Reader = .fixed("");
     var err_buf: [256]u8 = undefined;
     var err: Io.Writer = .fixed(&err_buf);
     const start = Io.Clock.awake.now(io).nanoseconds;
-    const rc = try runSend(io, "127.0.0.1", 48009, &reader, &err, 150, 30);
+    const rc = try runSend(io, "127.0.0.1", silent.address.getPort(), &reader, &err, 150, 30);
     const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
     try std.testing.expectEqual(@as(u8, 1), rc);
     try std.testing.expectEqualStrings(send_unreachable_error, err.buffered());
@@ -2514,7 +2516,6 @@ test "sender command reports a silent hub with the timeout line within its bound
 
 test "sender command rejects input that is not whole stereo frames with one line" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48010) };
     var sink_buf: [64 * 1024]u8 = undefined;
     var sink: Io.Writer = .fixed(&sink_buf);
     const Up = struct {
@@ -2523,7 +2524,8 @@ test "sender command rejects input that is not whole stereo frames with one line
         }
     };
     var dummy: u8 = 0;
-    var server = try UdpServer.bind(io, addr, &sink, &dummy, Up.speakerUp);
+    var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &dummy, Up.speakerUp);
+    const addr = server.socket.address;
     defer server.socket.close(io);
     var storage: [64 * 1024]u8 = undefined;
     var bridge: Bridge = .init(storage[0..]);
@@ -2540,16 +2542,17 @@ test "sender command rejects input that is not whole stereo frames with one line
     var reader: Io.Reader = .fixed(&audio);
     var err_buf: [256]u8 = undefined;
     var err: Io.Writer = .fixed(&err_buf);
-    const rc = try runSend(io, "127.0.0.1", 48010, &reader, &err, 500, 25);
+    const rc = try runSend(io, "127.0.0.1", addr.getPort(), &reader, &err, 500, 25);
     try std.testing.expectEqual(@as(u8, 1), rc);
     try std.testing.expectEqualStrings(send_input_error, err.buffered());
 }
 
 test "bounded receive times out on silence and receives a datagram" {
     const io = std.testing.io;
-    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(48011) };
-    const receiver = try addr.bind(io, .{ .mode = .dgram });
+    const ephemeral: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+    const receiver = try ephemeral.bind(io, .{ .mode = .dgram });
     defer receiver.close(io);
+    const addr = receiver.address;
 
     var buf: [64]u8 = undefined;
     const start = Io.Clock.awake.now(io).nanoseconds;
