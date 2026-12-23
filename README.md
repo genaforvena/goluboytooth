@@ -98,7 +98,7 @@ zig test src/root.zig --test-filter "refused connect"
 zig test src/root.zig --test-filter btsnoop      # 29 tests: the 28 btsnoop tests plus the root test
 ```
 
-A filter that matches nothing is not an error: it prints `All 1 tests passed` with only the
+A filter that matches nothing is not an error: it prints `All 1 tests passed.` with only the
 root test. Check that the line above names the test you meant. Each documented failure is
 replayed by a test whose comment cites it; [Acceptance](docs/acceptance.md#which-test-replays-which-row)
 names a test for each row.

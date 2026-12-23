@@ -39,7 +39,7 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 ## Which test replays which row
 
 Run one with `zig test src/root.zig --test-filter "<name>"` (substring match; a filter that
-matches nothing still prints `All 1 tests passed`, so check the named test appears in the output).
+matches nothing still prints `All 1 tests passed.`, so check the named test appears in the output).
 This table is for a reader who has only README and docs/, so it names tests, not source lines.
 
 | Row | Test name (as printed by the filter) |
