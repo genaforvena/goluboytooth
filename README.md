@@ -27,7 +27,7 @@ read; a bridge installed before these fields existed shows neither until `instal
 audio-unit restart run, see [Deploying](docs/deploy.md#hub-mesh-home)). The breaker attacked
 it with early listener closes, `kill -9` of an attached listener and of the bridge mid-capture,
 an unreadable card profile, and a recorder that ignores TERM; each defect found was fixed with a
-no-radio test, and the final re-attack (all 12 capture tests, three consecutive restarts, a crash
+no-radio test, and the final re-attack (every capture test, three consecutive restarts, a crash
 during a close, stale pidfile, mid-capture source loss) found no surviving recorder and restored
 `a2dp-sink`. The 2026-12-19 23:35Z probe heard a ~0.5 s transient then digital silence before
 the 2026-12-21 codec finding above; switching the card to the HFP profile still drops A2DP
@@ -53,7 +53,7 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-23 13:49Z, saw the same link and stream (speaker sink 1445397, volume 40, battery
+2026-12-23 14:26Z, saw the same link and stream (speaker sink 1598130, volume 40, battery
 100%), with the card on `a2dp-sink`, `a2dp-sink` available and capture idle (not flowing, no
 capture error); the idle capture waiter is blocked opening the FIFO for writing until a
 listener opens it. A silent sender run on that route also exited 0.
