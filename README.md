@@ -42,16 +42,18 @@ exercise (row 4.7).
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
 `bluetoothctl info` shows whether it is connected right now, but not how long it has been up. The
-connect loop's journal is the one exception: it printed `UNKNOWN (unreachable)` at 2026-12-18
+connect loop's journal is the one exception. It printed `UNKNOWN (unreachable)` at 2026-12-18
 21:11Z and `connected` again at 21:14Z (3 minutes), again `UNKNOWN (unreachable)` at 2026-12-19
 09:33Z with `connected` 16 s later, and again `UNKNOWN (unreachable)` at 2026-12-19 21:36Z with
 `connected` at 21:41Z (4 m 38 s; the loop was restarted at 21:37Z while the speaker was away, and
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
-21:41:12Z).
+21:41:12Z). Since then it shows shorter gaps, each followed by `connected`: 2026-12-21 10:37Z
+(9 s), 10:50Z (10 s), 10:50:51Z (10 s), 10:51:48Z (15 s), 10:53Z (the loop was restarted at
+10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), and 2026-12-22 05:40:14Z (9 s).
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-23 09:20Z, saw the same link and stream (speaker sink 1445397, volume 40), with the
+2026-12-23 10:01Z, saw the same link and stream (speaker sink 1445397, volume 40), with the
 card on `a2dp-sink`, `a2dp-sink` available and capture idle (not flowing, no capture error);
 the idle capture waiter is blocked opening the FIFO for writing until a listener opens it.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
