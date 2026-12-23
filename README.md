@@ -51,16 +51,16 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-23 07:19Z, saw the same link and stream (speaker sink 1445397, volume 40), with the card
-on `a2dp-sink`, `a2dp-sink` available, capture idle (not flowing, no capture error) and no
-capture listener. Volume follows the persisted desired volume
-(`~/.config/goluboytooth/volume`: 50 earlier, 40 since 2026-12-22 16:37Z). At 14:19Z on
-2026-12-22 a listener was attached: the card was `headset-head-unit-cvsd`, capture was
-flowing (RMS 10, nonzero 96%) and `a2dp-sink` was available. The card was
-`headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached to `capture.fifo`
-(not owned by this checkout); listeners come and go, and the bridge logs each close with
-`capture listener disconnected; restoring playback profile` and the `a2dp-sink` restore
-that follows. Earlier checks and speaker sink ids are in git history.
+2026-12-23 08:05Z, saw the same link and stream (speaker sink 1445397, volume 40), with the
+card on `a2dp-sink`, `a2dp-sink` available and capture idle (not flowing, no capture error);
+the idle capture waiter is blocked opening the FIFO for writing until a listener opens it.
+Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
+since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
+`headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
+available. The card was `headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached
+to `capture.fifo` (not owned by this checkout); listeners come and go, and the bridge logs each
+close with `capture listener disconnected; restoring playback profile` and the `a2dp-sink`
+restore that follows. Earlier checks and speaker sink ids are in git history.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.
