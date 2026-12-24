@@ -53,7 +53,7 @@ cap_started=0
 cap_just_started=0
 switched_profile=0
 blind_restore_done=0
-blind_capture_profile_done=0
+blind_capture_profile_attempts=0
 st_capture_device=""
 st_capture_flowing=0
 st_capture_error=""
@@ -464,7 +464,7 @@ manage_capture() {
     return 0
   fi
   if [ ! -f "$capreq" ]; then
-    blind_capture_profile_done=0
+    blind_capture_profile_attempts=0
     if [ -n "$cap_pid" ]; then
       if [ -f "$capexit" ] || ! kill -0 "$cap_pid" 2>/dev/null; then
         wait "$cap_pid" 2>/dev/null || true
@@ -493,7 +493,7 @@ manage_capture() {
       cap_just_started=0
       cap_src_id=""
       blind_restore_done=0
-      blind_capture_profile_done=0
+      blind_capture_profile_attempts=0
       echo "audio: capture listener disconnected; restoring playback profile"
       rm -f "$capreq" "$capgo" "$capstop" "$caplevel" 2>/dev/null || true
       restore_playback_profile || true
@@ -519,7 +519,7 @@ manage_capture() {
     cap_just_started=0
     cap_src_id=""
     blind_restore_done=0
-    blind_capture_profile_done=0
+    blind_capture_profile_attempts=0
     rm -f "$capreq" "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     start_capture_waiter
     line=$(capture_source)
@@ -533,17 +533,18 @@ manage_capture() {
     cur_profile=$(card_profile)
     need_profile=0
     if [ -z "$cur_profile" ]; then
-      # Unreadable profile is not evidence either way; keep the old bounded behavior.
-      # If the capture source is also gone after a reset, try one blind re-select of the
-      # capture profile per session so capture can resume without the listener closing.
+      # Unreadable profile is not evidence either way. If the capture source is also gone
+      # after a reset, make a bounded number of blind capture-profile attempts so a single
+      # transient pactl failure does not strand the card until the listener reconnects.
       if [ "$switched_profile" != 1 ]; then
         need_profile=1
-      elif [ "$blind_capture_profile_done" != 1 ] && [ -z "$(capture_source)" ]; then
-        blind_capture_profile_done=1
+      elif [ "$blind_capture_profile_attempts" -lt 3 ] && [ -z "$(capture_source)" ]; then
+        blind_capture_profile_attempts=$((blind_capture_profile_attempts + 1))
         need_profile=1
       fi
     elif [ "$cur_profile" = "$capture_profile" ]; then
       switched_profile=1
+      blind_capture_profile_attempts=0
     else
       need_profile=1
     fi
@@ -576,6 +577,7 @@ manage_capture() {
     fi
     cap_started=1
     cap_just_started=1
+    blind_capture_profile_attempts=0
     st_capture_flowing=0
     return 0
   fi

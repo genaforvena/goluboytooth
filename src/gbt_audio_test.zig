@@ -31,6 +31,10 @@ const fake_pactl =
     \\    # pactl entity names are case-sensitive: a lower-case name fails.
     \\    [ "$2" = bluez_card.AA_BB_CC_DD_EE_FF ] || exit 1
     \\    if [ "${FAKE_HFP_ONLY:-0}" = 1 ] && [ "$3" = a2dp-sink ]; then exit 1; fi
+    \\    if [ -n "${FAKE_FAIL_PROFILE_FILE:-}" ] && [ -f "$FAKE_FAIL_PROFILE_FILE" ]; then
+    \\      rm -f "$FAKE_FAIL_PROFILE_FILE"
+    \\      exit 1
+    \\    fi
     \\    [ -n "${FAKE_PROFILE_FILE:-}" ] && printf '%s\n' "$3" > "$FAKE_PROFILE_FILE"
     \\    [ -n "${FAKE_PROFILE_FILE:-}" ] && rm -f "$FAKE_PROFILE_FILE.reset-unreadable"
     \\    ;;
@@ -259,6 +263,11 @@ const fake_sleep =
     \\      if [ -n "${FAKE_EXTERNAL_RESET_TICK:-}" ] && [ "$n" = "$FAKE_EXTERNAL_RESET_TICK" ]; then
     \\        printf 'a2dp-sink\n' > "$FAKE_PROFILE_FILE"
     \\        [ "${FAKE_ATTACK_UNREADABLE_AFTER_RESET:-0}" = 1 ] && : > "$FAKE_PROFILE_FILE.reset-unreadable"
+    \\        [ "${FAKE_ATTACK_FAIL_BLIND:-0}" = 1 ] && : > "$FAKE_FAIL_PROFILE_FILE"
+    \\      fi
+    \\      if [ -n "${FAKE_EXTERNAL_RESET_TICK2:-}" ] && [ "$n" = "$FAKE_EXTERNAL_RESET_TICK2" ]; then
+    \\        printf 'a2dp-sink\n' > "$FAKE_PROFILE_FILE"
+    \\        [ "${FAKE_ATTACK_UNREADABLE_AFTER_RESET:-0}" = 1 ] && : > "$FAKE_PROFILE_FILE.reset-unreadable"
     \\      fi
     \\      if [ -n "${FAKE_STOP_TICKS:-}" ] && [ "$n" -ge "$FAKE_STOP_TICKS" ]; then
     \\        [ -n "${FAKE_STOP_MARKER:-}" ] && : > "$FAKE_STOP_MARKER"
@@ -296,7 +305,9 @@ const Options = struct {
     source_gap_from: ?u8 = null,
     source_gap_to: ?u8 = null,
     external_profile_reset_at: ?u8 = null,
+    external_reset2_at: ?u8 = null,
     external_reset_unreadable: bool = false,
+    fail_blind_reset: bool = false,
     waiter_delay: ?[]const u8 = null,
     probe_at: ?u8 = null,
     card_profile_unreadable: bool = false,
@@ -440,6 +451,14 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             try env.put("FAKE_ATTACK_UNREADABLE_AFTER_RESET", "1");
         }
     }
+    if (opts.external_reset2_at) |t| {
+        try env.put("FAKE_EXTERNAL_RESET_TICK2", try std.fmt.allocPrint(arena, "{d}", .{t}));
+        if (opts.external_reset_unreadable) {
+            try env.put("FAKE_ATTACK_UNREADABLE_AFTER_RESET", "1");
+        }
+    }
+    try env.put("FAKE_FAIL_PROFILE_FILE", try std.fmt.allocPrint(arena, "{s}/fail-profile", .{root}));
+    if (opts.fail_blind_reset) try env.put("FAKE_ATTACK_FAIL_BLIND", "1");
     if (opts.stop_after_ticks) |stop_ticks| {
         try env.put("FAKE_STOP_MARKER", try std.fmt.allocPrint(arena, "{s}/stopping", .{root}));
         try env.put("FAKE_STOP_TICKS", try std.fmt.allocPrint(arena, "{d}", .{stop_ticks}));
@@ -1447,7 +1466,7 @@ test "external card profile reset with unreadable profile still re-selects captu
 
     // Same external reset as the previous test, but `pactl list cards` omits Active
     // Profile after the reset. The source is gone and the profile is unreadable, so the
-    // bridge must make one blind set-card-profile attempt per session and resume capture.
+    // bridge must make a bounded blind set-card-profile attempt and resume capture.
     const f = try runBridge(arena, .{
         .listener = true,
         .link_word = "connected\n",
@@ -1461,5 +1480,49 @@ test "external card profile reset with unreadable profile still re-selects captu
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+}
+
+test "capture retries a failed blind profile re-select after unreadable reset" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // One transient pactl failure on the blind re-select must not consume the bounded
+    // retry budget: the card is left on a2dp-sink while the listener stays attached.
+    const f = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 24,
+        .external_profile_reset_at = 6,
+        .external_reset_unreadable = true,
+        .fail_blind_reset = true,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+}
+
+test "capture re-selects profile on a second unreadable reset in one session" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // A second external reset after capture already recovered must get its own bounded
+    // blind re-select; a once-per-listener-session flag strands the card forever.
+    const f = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 32,
+        .external_profile_reset_at = 6,
+        .external_reset2_at = 16,
+        .external_reset_unreadable = true,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqual(@as(usize, 3), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }
