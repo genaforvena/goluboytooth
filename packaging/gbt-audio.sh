@@ -245,8 +245,10 @@ restore_playback_profile() {
   cur=$(card_profile)
   if [ -z "$cur" ]; then
     # An unreadable profile is UNKNOWN, not evidence of the wrong profile. Try one
-    # bounded restore per bridge start or capture end so a card left on the capture
-    # profile by kill -9 is not stranded, then stop instead of retrying every tick.
+    # bounded restore per bridge start or completed capture session (capexit path) so a
+    # card left on the capture profile by kill -9 is not stranded, then stop instead of
+    # retrying every tick. A waiter that exits because its listener closed before any
+    # capture started is not a session end and must not reset this budget.
     [ "$blind_restore_done" = 1 ] && return 0
     blind_restore_done=1
     if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
@@ -472,7 +474,6 @@ manage_capture() {
         cap_started=0
         cap_just_started=0
         cap_src_id=""
-        blind_restore_done=0
         rm -f "$capexit" "$caperr" "$capgo" "$caplevel" 2>/dev/null || true
       fi
     fi
@@ -518,7 +519,6 @@ manage_capture() {
     cap_started=0
     cap_just_started=0
     cap_src_id=""
-    blind_restore_done=0
     blind_capture_profile_attempts=0
     rm -f "$capreq" "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     start_capture_waiter

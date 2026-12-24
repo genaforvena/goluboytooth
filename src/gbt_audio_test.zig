@@ -26,6 +26,13 @@ const Fixture = struct {
 const fake_pactl =
     \\#!/bin/sh
     \\printf '%s\n' "$*" >> "$FAKE_LOG"
+    \\# Speaker off: BlueZ removed the card and its source; every profile call fails.
+    \\if [ "${FAKE_CARD_MISSING:-0}" = 1 ]; then
+    \\  case "$1 $2" in
+    \\    "set-card-profile "*) exit 1 ;;
+    \\    "list cards"|"list short sources") exit 0 ;;
+    \\  esac
+    \\fi
     \\case "$1" in
     \\  set-card-profile)
     \\    # pactl entity names are case-sensitive: a lower-case name fails.
@@ -309,6 +316,8 @@ const Options = struct {
     waiter_delay: ?[]const u8 = null,
     probe_at: ?u8 = null,
     card_profile_unreadable: bool = false,
+    card_missing: bool = false,
+    listener_cycle: bool = false,
     card_truncated: bool = false,
     card_other_active: bool = false,
     hfp_only: bool = false,
@@ -407,6 +416,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         try env.put("FAKE_PROBE_FILE", try std.fmt.allocPrint(arena, "{s}/probe", .{root}));
     }
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
+    try env.put("FAKE_CARD_MISSING", if (opts.card_missing) "1" else "0");
     try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
     try env.put("FAKE_CARD_OTHER_ACTIVE", if (opts.card_other_active) "1" else "0");
     try env.put("FAKE_HFP_ONLY", if (opts.hfp_only) "1" else "0");
@@ -427,7 +437,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
     // second); keep the playback pipeline alive until the test stops the bridge so a
     // fake sleep 2 never ends the bridge mid-observation.
-    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
     if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
     if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);
@@ -582,6 +592,28 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             },
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+        })
+    else if (opts.listener_cycle)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh",
+                "-c",
+                \\/bin/sh packaging/gbt-audio.sh & p=$!
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done
+                \\  i=0
+                \\  while [ "$i" -lt 4 ]; do
+                \\    exec 3< "$GBT_CAPTURE_FIFO"
+                \\    /bin/sleep 0.5
+                \\    exec 3<&-
+                \\    /bin/sleep 0.4
+                \\    i=$((i+1))
+                \\  done
+                \\  kill -TERM "$p" 2>/dev/null ) & r=$!
+                \\wait $p; rc=$?
+                \\kill "$r" 2>/dev/null; wait "$r" 2>/dev/null; exit $rc
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(20), .clock = .awake } },
         })
     else if (opts.listener or opts.listener_reattach)
         try std.process.run(arena, io, .{
@@ -1250,6 +1282,28 @@ test "capture profile restore tries once when the card profile is unreadable" {
     try std.testing.expect(std.mem.find(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") != null);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restored"));
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+}
+
+test "capture waiter churn against a missing card does not repeat blind restores or logs" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // Replays the 2026-12-24 14:51Z live state: speaker off, BlueZ card gone, and a
+    // listener that keeps reopening the FIFO and closing before recording starts. The
+    // blind playback restore is bounded per bridge start, not per empty waiter exit.
+    const f = try runBridge(arena, .{
+        .listener_cycle = true,
+        .card_missing = true,
+        .link_word = "connected\n",
+    });
+    try std.testing.expectEqual(@as(u8, 0), f.code);
+    // The listener cycled several times and each open tried the capture profile.
+    try std.testing.expect(std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd") >= 2);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restore failed; profile unreadable, not retrying"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture profile restore failed; retrying"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
 }
 
 test "capture listener closing mid-capture restores playback with unreadable card profile" {

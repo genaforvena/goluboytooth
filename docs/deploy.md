@@ -182,10 +182,11 @@ seconds for the waiter to exit before KILLing the waiter) and, whenever no liste
 leave the speaker stuck on the capture profile. An unreadable active profile is UNKNOWN: the
 bridge tries one bounded `a2dp-sink` restore at each bridge start and after each capture
 session ends (not every monitor tick), so a card stranded by `kill -9` is not left unplayable.
-The attempt resets at the end of each capture session, so while a listener keeps reopening the
-FIFO against a missing card the journal shows `audio: capture profile restore failed; profile
-unreadable, not retrying` once per session end (observed 2026-12-24 14:51Z onward, every 7-8 s
-while the speaker was off). A normal bridge stop (TERM or INT) also stops the
+That budget resets only on a real capture-session end (the listener closing mid-capture); a
+FIFO waiter that exits because its reader closed before recording started does not reset it, so
+a listener reopening the FIFO against a missing card does not repeat profile calls or the
+journal line `audio: capture profile restore failed; profile unreadable, not retrying`. A
+normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
 `cat ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` (one listener; the pipe is
