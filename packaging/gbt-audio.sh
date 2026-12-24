@@ -540,6 +540,10 @@ manage_capture() {
     src_name=${line#* }
     st_capture_device="$src_id"
     cap_src_id="$src_id"
+    # A new source supersedes any pending pause from an earlier gap: clear capstop before
+    # publishing capgo so a waiter that missed the outer clear cannot stop this new recorder
+    # as soon as it starts and then wait forever for an already-consumed capgo.
+    rm -f "$capstop" 2>/dev/null || true
     if ! printf '%s\n' "$src_name" > "${capgo}.tmp" 2>/dev/null ||
       ! mv "${capgo}.tmp" "$capgo" 2>/dev/null; then
       rm -f "${capgo}.tmp" 2>/dev/null || true

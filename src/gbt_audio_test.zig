@@ -19,6 +19,7 @@ const Fixture = struct {
     after_profile: []const u8,
     after_stream: []const u8,
     after_pw_live: []const u8,
+    probe: []const u8,
     code: u8,
 };
 
@@ -212,6 +213,28 @@ const fake_sleep =
     \\fi
     \\case "$1" in
     \\  0.1|0.2)
+    \\    if [ "$1" = "0.1" ] && [ -n "${FAKE_WAITER_DELAY:-}" ] && [ -n "${FAKE_WAITER_MARKER:-}" ]; then
+    \\      if [ ! -f "$FAKE_WAITER_MARKER" ]; then
+    \\        : > "$FAKE_WAITER_MARKER"
+    \\        exec /bin/sleep "$FAKE_WAITER_DELAY"
+    \\      fi
+    \\    fi
+    \\    if [ -n "${FAKE_PROBE_AT:-}" ] && [ "${FAKE_TICK_FILE:-}" != "" ]; then
+    \\      n=0
+    \\      [ -f "$FAKE_TICK_FILE" ] && n=$(cat "$FAKE_TICK_FILE")
+    \\      if [ "$n" = "$FAKE_PROBE_AT" ]; then
+    \\        alive=0
+    \\        if [ -f "${FAKE_PW_RECORD_PID_FILE:-/dev/null}" ]; then
+    \\          while read -r pid; do
+    \\            [ -n "$pid" ] || continue
+    \\            kill -0 "$pid" 2>/dev/null && alive=$((alive + 1))
+    \\          done < "$FAKE_PW_RECORD_PID_FILE"
+    \\        fi
+    \\        printf 'alive=%s\n' "$alive" > "$FAKE_PROBE_FILE.tmp"
+    \\        grep -o '"capture_flowing":[a-z]*' "$GBT_STREAM_STATUS" >> "$FAKE_PROBE_FILE.tmp" 2>/dev/null || true
+    \\        mv "$FAKE_PROBE_FILE.tmp" "$FAKE_PROBE_FILE" 2>/dev/null || true
+    \\      fi
+    \\    fi
     \\    if [ "$1" = "0.2" ] && [ -n "${FAKE_TICK_FILE:-}" ]; then
     \\      n=0
     \\      [ -f "$FAKE_TICK_FILE" ] && n=$(cat "$FAKE_TICK_FILE")
@@ -263,6 +286,8 @@ const Options = struct {
     source_id_flip: ?u8 = null,
     source_gap_from: ?u8 = null,
     source_gap_to: ?u8 = null,
+    waiter_delay: ?[]const u8 = null,
+    probe_at: ?u8 = null,
     card_profile_unreadable: bool = false,
     card_truncated: bool = false,
     card_other_active: bool = false,
@@ -353,6 +378,14 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     if (opts.source_id_flip) |flip| try env.put("FAKE_SOURCE_FLIP_AT", try std.fmt.allocPrint(arena, "{d}", .{flip}));
     if (opts.source_gap_from) |from| try env.put("FAKE_SOURCE_GAP_FROM", try std.fmt.allocPrint(arena, "{d}", .{from}));
     if (opts.source_gap_to) |to| try env.put("FAKE_SOURCE_GAP_TO", try std.fmt.allocPrint(arena, "{d}", .{to}));
+    if (opts.waiter_delay) |d| {
+        try env.put("FAKE_WAITER_DELAY", d);
+        try env.put("FAKE_WAITER_MARKER", try std.fmt.allocPrint(arena, "{s}/waiter-delayed", .{root}));
+    }
+    if (opts.probe_at) |t| {
+        try env.put("FAKE_PROBE_AT", try std.fmt.allocPrint(arena, "{d}", .{t}));
+        try env.put("FAKE_PROBE_FILE", try std.fmt.allocPrint(arena, "{s}/probe", .{root}));
+    }
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
     try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
     try env.put("FAKE_CARD_OTHER_ACTIVE", if (opts.card_other_active) "1" else "0");
@@ -562,6 +595,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .after_profile = tmp.dir.readFileAlloc(io, "stream-status.after-profile", arena, .limited(1 << 20)) catch "",
         .after_stream = tmp.dir.readFileAlloc(io, "stream-status.after-stream", arena, .limited(1 << 20)) catch "",
         .after_pw_live = tmp.dir.readFileAlloc(io, "stream-status.after-pw-live", arena, .limited(1 << 20)) catch "",
+        .probe = tmp.dir.readFileAlloc(io, "probe", arena, .limited(1 << 20)) catch "",
         .code = code,
     };
 }
@@ -1331,5 +1365,36 @@ test "mid-session capture source gap keeps the listener attached and resumes" {
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expect(st.linked);
+}
+
+test "mid-session source gap during waiter poll restarts the recorder" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // The first waiter poll stalls for two seconds while the source disappears for one
+    // verify tick and returns; the returned source must start a live recorder, not leave
+    // capture reported flowing with a stale capstop and no pw-record.
+    const f = try runBridge(arena, .{
+        .listener_reattach = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 24,
+        .source_gap_from = 2,
+        .source_gap_to = 2,
+        .waiter_delay = "2.0",
+        .probe_at = 22,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(std.mem.indexOf(u8, f.probe, "alive=0") == null);
+    try std.testing.expect(std.mem.indexOf(u8, f.probe, "alive=") != null);
+    try std.testing.expect(std.mem.indexOf(u8, f.probe, "\"capture_flowing\":true") != null);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture profile restored"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture listener disconnected"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.listener, "EOF"));
+    try std.testing.expectEqualStrings("41", st.capture_device.?);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expect(st.linked);
 }
