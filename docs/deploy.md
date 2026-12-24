@@ -45,7 +45,7 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
   status is only the last pass, so a check also needs the file's age and the process: a live
-  check at 2026-12-24 11:08Z saw `link-status` rewritten and `connected`,
+  check at 2026-12-24 11:48Z saw `link-status` rewritten and `connected`,
   `stream-status` fresh with the stream linked and flowing on the speaker sink,
   `bluetoothctl info` showing the speaker connected. Its history since the capture stopped at
   2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
