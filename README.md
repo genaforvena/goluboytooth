@@ -58,15 +58,18 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-24 09:05Z, saw the same link and stream (speaker sink 1987861, volume 40, battery
+2026-12-24 09:59Z, saw the same link and stream (speaker sink 2007324, volume 40, battery
 100%) with no capture listener attached: the card was on `a2dp-sink`, `a2dp-sink` was
 available, and capture was idle. The bridge journal shows capture listeners attaching at
-08:39:12Z and 08:52:08Z (`capture profile headset-head-unit-cvsd selected`) and closing at
-08:42:08Z and 08:57:13Z (`capture listener disconnected;` `restoring playback profile`,
-`capture profile restored to a2dp-sink`). The check before it, at 08:29Z, saw the same link
-and stream (speaker sink 1978085) with no capture listener attached, after a listener that
-attached at 08:24:06Z and closed at 08:29:11Z; the one at 08:16Z saw the same link and stream
-(speaker sink 1972811) with no capture listener attached.
+09:29:30Z, 09:40:35Z and 09:51:40Z (`capture profile headset-head-unit-cvsd selected`) and
+closing at 09:30:35Z, 09:41:40Z and 09:52:52Z (`capture listener disconnected;` `restoring
+playback profile`, `capture profile restored to a2dp-sink`), each followed by the stream
+relinking to the speaker sink and volume 40% reapplied. The check before it, at 09:05Z, saw
+the same link and stream (speaker sink 1987861, volume 40, battery 100%) with no capture
+listener attached, after listeners attaching at 08:39:12Z and 08:52:08Z and closing at
+08:42:08Z and 08:57:13Z; the one at 08:29Z saw the same link and stream (speaker sink
+1978085) after a listener that attached at 08:24:06Z and closed at 08:29:11Z; the one at
+08:16Z saw the same link and stream (speaker sink 1972811).
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
 `headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
