@@ -60,7 +60,7 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), and 2026-12-22 05:40:14Z (9 s).
 Live checks are a snapshot, not a durable fact. To do one:
 `cat ~/.config/goluboytooth/link-status` (must say `connected` and have been rewritten within
-the last minute), `cat ~/.config/goluboytooth/stream-status` (must be under 30 seconds old;
+the last 30 seconds), `cat ~/.config/goluboytooth/stream-status` (must be under 30 seconds old;
 `linked` and `flowing` true cover playback, `capture_flowing`, `capture_rms` and
 `capture_nonzero_share` cover capture), `systemctl --user is-active goluboytooth.service
 goluboytooth-audio.service`, `pactl get-default-sink` (must be unchanged), and
@@ -80,8 +80,8 @@ relinking and volume 40% reapplied. Earlier checks were healthy too, with captur
 git history. The bridge logged `speaker sink lost; waiting for it to return` at 14:51:49Z,
 just after the speaker dropped.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
-since 2026-12-22 16:37Z). The card was `headset-head-unit-msbc` once at 02:50Z, with a
-`cat` listener attached to `capture.fifo` (not owned by this checkout); listeners come and go,
+since 2026-12-22 16:37Z). The card was `headset-head-unit-msbc` once on 2026-12-21 at 02:50Z,
+with a `cat` listener attached to `capture.fifo` (not owned by this checkout); listeners come and go,
 and the bridge logs each close with `capture listener disconnected; restoring playback
 profile` and the `a2dp-sink` restore that follows.
 
