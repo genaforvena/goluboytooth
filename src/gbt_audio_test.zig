@@ -251,6 +251,9 @@ const fake_sleep =
     \\      if [ -n "${FAKE_CLEAR_FAIL_TICK:-}" ] && [ "$n" = "$FAKE_CLEAR_FAIL_TICK" ]; then
     \\        rm -f "$FAKE_FAIL_SET_FILE"
     \\      fi
+    \\      if [ -n "${FAKE_EXTERNAL_RESET_TICK:-}" ] && [ "$n" = "$FAKE_EXTERNAL_RESET_TICK" ]; then
+    \\        printf 'a2dp-sink\n' > "$FAKE_PROFILE_FILE"
+    \\      fi
     \\      if [ -n "${FAKE_STOP_TICKS:-}" ] && [ "$n" -ge "$FAKE_STOP_TICKS" ]; then
     \\        [ -n "${FAKE_STOP_MARKER:-}" ] && : > "$FAKE_STOP_MARKER"
     \\        kill -TERM "$PPID" 2>/dev/null
@@ -286,6 +289,7 @@ const Options = struct {
     source_id_flip: ?u8 = null,
     source_gap_from: ?u8 = null,
     source_gap_to: ?u8 = null,
+    external_profile_reset_at: ?u8 = null,
     waiter_delay: ?[]const u8 = null,
     probe_at: ?u8 = null,
     card_profile_unreadable: bool = false,
@@ -422,6 +426,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         try tmp.dir.writeFile(io, .{ .sub_path = "fail-set", .data = "" });
         try env.put("FAKE_FAIL_SET_FILE", fail_set_file);
         try env.put("FAKE_CLEAR_FAIL_TICK", "3");
+    }
+    if (opts.external_profile_reset_at) |t| {
+        try env.put("FAKE_EXTERNAL_RESET_TICK", try std.fmt.allocPrint(arena, "{d}", .{t}));
     }
     if (opts.stop_after_ticks) |stop_ticks| {
         try env.put("FAKE_STOP_MARKER", try std.fmt.allocPrint(arena, "{s}/stopping", .{root}));
@@ -1397,4 +1404,28 @@ test "mid-session source gap during waiter poll restarts the recorder" {
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expect(st.linked);
+}
+
+test "external card profile reset mid-capture re-selects capture profile" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // BlueZ can reset a bonded card from HFP to a2dp-sink mid-session (a SCO link drop,
+    // seen live 2026-12-24 04:16:11Z). The listener is still attached. The bridge must
+    // notice the card left the capture profile and re-select it, not stay stuck on
+    // no_capture_source with switched_profile still asserted.
+    const f = try runBridge(arena, .{
+        .listener = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 18,
+        .external_profile_reset_at = 6,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.out, "capture profile headset-head-unit-cvsd selected"));
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }

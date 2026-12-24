@@ -523,7 +523,20 @@ manage_capture() {
     return 0
   fi
   if [ "$cap_started" != 1 ]; then
-    if [ "$switched_profile" != 1 ]; then
+    # Trust the card's observed profile over our own switch flag: BlueZ can reset the
+    # card to a2dp-sink mid-session (e.g. a SCO link drop) while the listener stays
+    # attached, which removes the capture source; re-select capture so capture resumes.
+    cur_profile=$(card_profile)
+    need_profile=0
+    if [ -z "$cur_profile" ]; then
+      # Unreadable profile is not evidence either way; keep the old bounded behavior.
+      [ "$switched_profile" = 1 ] || need_profile=1
+    elif [ "$cur_profile" = "$capture_profile" ]; then
+      switched_profile=1
+    else
+      need_profile=1
+    fi
+    if [ "$need_profile" = 1 ]; then
       if [ -z "$card" ] || ! pactl set-card-profile "$card" "$capture_profile" 2>/dev/null; then
         st_capture_error="profile_switch_failed"
         return 0
