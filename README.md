@@ -57,15 +57,15 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), and 2026-12-22 05:40:14Z (9 s).
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop service active), `stream-status` `linked` and
-`flowing` on the speaker sink, and the hub's default sink unchanged. The latest checks,
-2026-12-24 14:03Z and 14:08Z, saw the same link and stream (speaker sink 2096450 at 14:08Z,
-volume 40, battery 100%); at 14:03Z capture was idle on `a2dp-sink` (`a2dp-sink` available),
-and at 14:08Z capture was flowing (RMS 1163, nonzero 100%) on `headset-head-unit-cvsd`. The
+flowing on the speaker sink, and the hub's default sink unchanged. The latest check,
+2026-12-24 14:15Z, saw the same link and stream (speaker sink 2098236, volume 40, battery
+100%) with capture idle on `a2dp-sink` (`a2dp-sink` available). The
 bridge journal since 13:57Z shows no error, with capture listeners attaching (profile selected
-13:56:35Z, 14:07:40Z) and closing (profile restored to `a2dp-sink` 13:57:40Z; the 14:07:40Z
-listener was still attached at 14:08:28Z), each attach and close followed by the stream
-relinking to the speaker sink and volume 40% reapplied. Earlier checks saw the same link and
-stream with listeners attaching and closing between checks; they are in git history.
+13:56:35Z, 14:07:40Z) and closing (profile restored to `a2dp-sink` 13:57:40Z and 14:12:44Z),
+each attach and close followed by the stream relinking to the speaker sink and volume 40%
+reapplied. Earlier checks saw capture flowing on `headset-head-unit-cvsd` (RMS 1163, nonzero
+100% at 14:08Z) or idle with listeners attaching and closing between checks; they are in git
+history.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
 `headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
