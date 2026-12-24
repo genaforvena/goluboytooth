@@ -38,6 +38,7 @@ capture_profile="${GBT_CAPTURE_PROFILE:-headset-head-unit-cvsd}"
 playback_profile="${GBT_PLAYBACK_PROFILE:-a2dp-sink}"
 capreq="${streamfile}.capture.$$"
 capgo="${streamfile}.capture-go.$$"
+capstop="${streamfile}.capture-stop.$$"
 capexit="${streamfile}.capture-exit.$$"
 cap_pid_file="${streamfile}.capture.pid"
 capraw="${streamfile}.capture.raw"
@@ -74,7 +75,7 @@ cleanup() {
     pactl set-card-profile "$card" "$playback_profile" 2>/dev/null || true
     switched_profile=0
   fi
-  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
+  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capstop" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
@@ -354,7 +355,7 @@ start_capture_waiter() {
         wait "$rec" 2>/dev/null || true
         rec=""
       fi
-      rm -f "$cap_pid_file" "$capgo" "$capraw" "$caplevel" 2>/dev/null || true
+      rm -f "$cap_pid_file" "$capgo" "$capstop" "$capraw" "$caplevel" 2>/dev/null || true
       exit 0
     }
     trap 'on_term' TERM INT
@@ -375,9 +376,11 @@ start_capture_waiter() {
     listener_present() {
       dd if=/dev/null of="$capturefifo" oflag=nonblock bs=1 count=1 2>/dev/null
     }
-    # One descriptor, one session: reissue the recording while the bridge asks for a retry
-    # (capgo returns) and the listener is still attached.
+    # One descriptor, one session: reissue the recording while the bridge asks for a retry,
+    # a new source (capgo returns) or a pause (capstop), and the listener is still attached.
+    # A transient source id change or gap never closes fd 3, so the listener sees no EOF.
     while :; do
+      rm -f "$capstop" 2>/dev/null || true
       while [ ! -f "$capgo" ]; do
         if ! listener_present; then
           rm -f "$capreq" "$cap_pid_file" "$capraw" 2>/dev/null || true
@@ -389,7 +392,7 @@ start_capture_waiter() {
       IFS= read -r src_name < "$capgo" 2>/dev/null || src_name=""
       rm -f "$capgo" 2>/dev/null || true
       if [ -z "$src_name" ]; then
-        rm -f "$capreq" "$cap_pid_file" "$capraw" 2>/dev/null || true
+        rm -f "$capreq" "$cap_pid_file" "$capraw" "$capstop" 2>/dev/null || true
         exec 3>&-
         exit 0
       fi
@@ -401,10 +404,15 @@ start_capture_waiter() {
       "$bin" meter "$caplevel" < "$capraw" >&3 2>>"$caperr" &
       child=$!
       listener_gone=0
+      restart=0
       while kill -0 "$child" 2>/dev/null; do
         sleep 0.1 2>/dev/null || true
         if ! listener_present; then
           listener_gone=1
+          break
+        fi
+        if [ -f "$capstop" ] || [ -f "$capgo" ]; then
+          restart=1
           break
         fi
       done
@@ -414,6 +422,14 @@ start_capture_waiter() {
         stop_child "$rec"
         rec=""
         rc=141
+      elif [ "$restart" = 1 ]; then
+        # Keep fd 3 open: stop the current recorder and let the outer loop read the next
+        # source from capgo (or wait for one while the listener stays attached).
+        stop_child "$child"
+        child=""
+        stop_child "$rec"
+        rec=""
+        continue
       else
         wait "$child"
         rc=$?
@@ -424,7 +440,7 @@ start_capture_waiter() {
       printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
       if [ "$rc" = 141 ]; then
         exec 3>&-
-        rm -f "$cap_pid_file" "$capraw" "$caplevel" 2>/dev/null || true
+        rm -f "$cap_pid_file" "$capraw" "$caplevel" "$capstop" 2>/dev/null || true
         exit 0
       fi
     done
@@ -476,7 +492,7 @@ manage_capture() {
       cap_src_id=""
       blind_restore_done=0
       echo "audio: capture listener disconnected; restoring playback profile"
-      rm -f "$capreq" "$capgo" "$caplevel" 2>/dev/null || true
+      rm -f "$capreq" "$capgo" "$capstop" "$caplevel" 2>/dev/null || true
       restore_playback_profile || true
       rm -f "$capexit" "$caperr" 2>/dev/null || true
       st_capture_error=""
@@ -537,28 +553,26 @@ manage_capture() {
   fi
   line=$(capture_source)
   if [ -z "$line" ]; then
+    # A transient source gap must not close the FIFO writer: keep the listener attached,
+    # halt the recorder via capstop, and restart it through capgo when the source returns.
     st_capture_device="$cap_src_id"
-    kill "$cap_pid" 2>/dev/null || true
-    wait "$cap_pid" 2>/dev/null || true
-    cap_pid=""
+    st_capture_flowing=0
     cap_started=0
     cap_just_started=0
     cap_src_id=""
-    blind_restore_done=0
-    rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     st_capture_error="no_capture_source"
+    : > "$capstop" 2>/dev/null || true
+    rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     return 0
   fi
   src_id=${line%% *}
   st_capture_device="$cap_src_id"
   if [ "$cap_src_id" != "$src_id" ]; then
-    kill "$cap_pid" 2>/dev/null || true
-    wait "$cap_pid" 2>/dev/null || true
-    cap_pid=""
+    # Mid-session source change (BlueZ re-creates bluez_input): keep the listener attached
+    # and restart the recorder on the new source on the next pass, never restore playback.
+    st_capture_flowing=0
     cap_started=0
     cap_just_started=0
-    cap_src_id=""
-    blind_restore_done=0
     rm -f "$capgo" "$capexit" "$caperr" "$caplevel" 2>/dev/null || true
     return 0
   fi

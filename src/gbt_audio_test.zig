@@ -64,7 +64,21 @@ const fake_pactl =
     \\          [ -f "$FAKE_PROFILE_FILE" ]; then
     \\          case "$(cat "$FAKE_PROFILE_FILE")" in
     \\            headset-head-unit*)
-    \\              printf '41 bluez_input.aa_bb_cc_dd_ee_ff.1 s16le 1ch 16000Hz RUNNING\n'
+    \\              sid=41
+    \\              if [ -n "${FAKE_SOURCE_CALL_FILE:-}" ]; then
+    \\                n=0
+    \\                [ -f "$FAKE_SOURCE_CALL_FILE" ] && n=$(cat "$FAKE_SOURCE_CALL_FILE")
+    \\                n=$((n + 1))
+    \\                printf '%s\n' "$n" > "$FAKE_SOURCE_CALL_FILE"
+    \\                if [ -n "${FAKE_SOURCE_GAP_FROM:-}" ] && [ -n "${FAKE_SOURCE_GAP_TO:-}" ] &&
+    \\                  [ "$n" -ge "$FAKE_SOURCE_GAP_FROM" ] && [ "$n" -le "$FAKE_SOURCE_GAP_TO" ]; then
+    \\                  exit 0
+    \\                fi
+    \\                if [ -n "${FAKE_SOURCE_FLIP_AT:-}" ] && [ "$n" -ge "$FAKE_SOURCE_FLIP_AT" ]; then
+    \\                  sid=42
+    \\                fi
+    \\              fi
+    \\              printf '%s bluez_input.aa_bb_cc_dd_ee_ff.1 s16le 1ch 16000Hz RUNNING\n' "$sid"
     \\              ;;
     \\          esac
     \\        fi
@@ -215,6 +229,7 @@ const fake_sleep =
     \\        rm -f "$FAKE_FAIL_SET_FILE"
     \\      fi
     \\      if [ -n "${FAKE_STOP_TICKS:-}" ] && [ "$n" -ge "$FAKE_STOP_TICKS" ]; then
+    \\        [ -n "${FAKE_STOP_MARKER:-}" ] && : > "$FAKE_STOP_MARKER"
     \\        kill -TERM "$PPID" 2>/dev/null
     \\        exit 0
     \\      fi
@@ -240,10 +255,14 @@ const Options = struct {
     lying_sink_id: bool = false,
     get_volume: ?[]const u8 = null,
     listener: bool = false,
+    listener_reattach: bool = false,
     early_close: bool = false,
     crash_restart: bool = false,
     capture_fail: bool = false,
     no_source: bool = false,
+    source_id_flip: ?u8 = null,
+    source_gap_from: ?u8 = null,
+    source_gap_to: ?u8 = null,
     card_profile_unreadable: bool = false,
     card_truncated: bool = false,
     card_other_active: bool = false,
@@ -328,6 +347,12 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         if (opts.meter_stale) try env.put("FAKE_METER_STALE", "1");
     }
     try env.put("FAKE_NO_SOURCE", if (opts.no_source) "1" else "0");
+    if (opts.source_id_flip != null or opts.source_gap_from != null) {
+        try env.put("FAKE_SOURCE_CALL_FILE", try std.fmt.allocPrint(arena, "{s}/source-calls", .{root}));
+    }
+    if (opts.source_id_flip) |flip| try env.put("FAKE_SOURCE_FLIP_AT", try std.fmt.allocPrint(arena, "{d}", .{flip}));
+    if (opts.source_gap_from) |from| try env.put("FAKE_SOURCE_GAP_FROM", try std.fmt.allocPrint(arena, "{d}", .{from}));
+    if (opts.source_gap_to) |to| try env.put("FAKE_SOURCE_GAP_TO", try std.fmt.allocPrint(arena, "{d}", .{to}));
     try env.put("FAKE_CARD_PROFILE_UNREADABLE", if (opts.card_profile_unreadable) "1" else "0");
     try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
     try env.put("FAKE_CARD_OTHER_ACTIVE", if (opts.card_other_active) "1" else "0");
@@ -349,7 +374,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
     // second); keep the playback pipeline alive until the test stops the bridge so a
     // fake sleep 2 never ends the bridge mid-observation.
-    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
     if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
     if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);
@@ -366,6 +391,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         try env.put("FAKE_CLEAR_FAIL_TICK", "3");
     }
     if (opts.stop_after_ticks) |stop_ticks| {
+        try env.put("FAKE_STOP_MARKER", try std.fmt.allocPrint(arena, "{s}/stopping", .{root}));
         try env.put("FAKE_STOP_TICKS", try std.fmt.allocPrint(arena, "{d}", .{stop_ticks}));
     }
     if (opts.link_word) |word| {
@@ -490,14 +516,17 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
         })
-    else if (opts.listener)
+    else if (opts.listener or opts.listener_reattach)
         try std.process.run(arena, io, .{
             .argv = &.{
-                "/bin/sh",                                                                                                                                                                                      "-c",
-                "( while [ ! -p \"$GBT_CAPTURE_FIFO\" ]; do /bin/sleep 0.01; done; exec cat \"$GBT_CAPTURE_FIFO\" > \"$FAKE_LISTENER_OUT\" ) & r=$!; /bin/sh packaging/gbt-audio.sh; rc=$?; wait $r; exit $rc",
+                "/bin/sh", "-c",
+                if (opts.listener_reattach)
+                    "/bin/sh packaging/gbt-audio.sh & b=$!; ( while [ ! -p \"$GBT_CAPTURE_FIFO\" ]; do /bin/sleep 0.01; done; while :; do cat \"$GBT_CAPTURE_FIFO\" >> \"$FAKE_LISTENER_OUT\"; if [ ! -f \"$FAKE_STOP_MARKER\" ]; then printf '\\nEOF\\n' >> \"$FAKE_LISTENER_OUT\"; fi; /bin/sleep 0.1; done ) & r=$!; wait $b; rc=$?; kill $r 2>/dev/null; wait $r; exit $rc"
+                else
+                    "( while [ ! -p \"$GBT_CAPTURE_FIFO\" ]; do /bin/sleep 0.01; done; exec cat \"$GBT_CAPTURE_FIFO\" > \"$FAKE_LISTENER_OUT\" ) & r=$!; /bin/sh packaging/gbt-audio.sh; rc=$?; wait $r; exit $rc",
             },
             .environ_map = &env,
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(15), .clock = .awake } },
         })
     else
         try std.process.run(arena, io, .{
@@ -1244,5 +1273,63 @@ test "kill -9 restart tries once to restore an unreadable card profile" {
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
     try std.testing.expect(!st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(st.linked);
+}
+
+test "mid-session capture source id change keeps the listener attached" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .listener_reattach = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 22,
+        .source_id_flip = 6,
+    });
+    const st = try parseStream(arena, f.stream);
+    // One profile switch for the session; never restore playback while the listener is open.
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile headset-head-unit-cvsd selected"));
+    // No mid-session playback restore; the single a2dp-sink set is the bridge's own cleanup
+    // restoring the card when the test stops it.
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture profile restored"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture listener disconnected"));
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.listener, "EOF"));
+    try std.testing.expectEqualStrings("42", st.capture_device.?);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
+    try std.testing.expect(st.linked);
+}
+
+test "mid-session capture source gap keeps the listener attached and resumes" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .listener_reattach = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 26,
+        .source_gap_from = 6,
+        .source_gap_to = 8,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile headset-head-unit-cvsd selected"));
+    // No mid-session playback restore; the single a2dp-sink set is the bridge's own cleanup
+    // restoring the card when the test stops it.
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture profile restored"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.out, "capture listener disconnected"));
+    try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+    try std.testing.expectEqual(@as(usize, 0), std.mem.count(u8, f.listener, "EOF"));
+    try std.testing.expectEqualStrings("41", st.capture_device.?);
+    try std.testing.expect(st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("headset-head-unit-cvsd", st.card_profile.?);
     try std.testing.expect(st.linked);
 }
