@@ -55,24 +55,27 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 21:41:12Z). Since then it shows shorter gaps, each followed by `connected`: 2026-12-21 10:37Z
 (9 s), 10:50Z (10 s), 10:50:51Z (10 s), 10:51:48Z (15 s), 10:53Z (the loop was restarted at
 10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), and 2026-12-22 05:40:14Z (9 s).
-Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
-`link-status` fresh and `connected` (the loop service active), `stream-status` `linked` and
-flowing on the speaker sink, and the hub's default sink unchanged. The latest check,
-2026-12-24 14:15Z, saw the same link and stream (speaker sink 2098236, volume 40, battery
-100%) with capture idle on `a2dp-sink` (`a2dp-sink` available). The
-bridge journal since 13:57Z shows no error, with capture listeners attaching (profile selected
-13:56:35Z, 14:07:40Z) and closing (profile restored to `a2dp-sink` 13:57:40Z and 14:12:44Z),
-each attach and close followed by the stream relinking to the speaker sink and volume 40%
-reapplied. Earlier checks saw capture flowing on `headset-head-unit-cvsd` (RMS 1163, nonzero
-100% at 14:08Z) or idle with listeners attaching and closing between checks; they are in git
-history.
+Live checks are a snapshot, not a durable fact. To do one:
+`cat ~/.config/goluboytooth/link-status` (must say `connected` and have been rewritten within
+the last minute), `cat ~/.config/goluboytooth/stream-status` (must be under 30 seconds old;
+`linked` and `flowing` true cover playback, `capture_flowing`, `capture_rms` and
+`capture_nonzero_share` cover capture), `systemctl --user is-active goluboytooth.service
+goluboytooth-audio.service`, `pactl get-default-sink` (must be unchanged), and
+`bluetoothctl info` (`Connected: yes`). At 2026-12-24 14:30Z that check was healthy:
+`link-status` rewritten 14:30:18Z `connected`; `stream-status` written 14:30:22Z with
+`linked:true`, `flowing:true`, `volume:40`, `error:null`, `a2dp_sink_available:true` on
+speaker sink 2103414; capture flowing on `headset-head-unit-cvsd` (RMS 904, nonzero 100%);
+both units active; default sink the S/PDIF output; battery 100%. A capture listener was
+attached (`cat` on `capture.fifo`); the bridge journal since 14:00Z had no error, with the
+capture profile selected at 14:22:44Z and 14:27:30Z and each selection followed by the stream
+relinking and volume 40% reapplied. Earlier checks were healthy too, with capture idle on
+`a2dp-sink` or flowing on `headset-head-unit-cvsd` as listeners came and went; they are in
+git history.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
-since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
-`headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
-available. The card was `headset-head-unit-msbc` once at 02:50Z, with a `cat` listener attached
-to `capture.fifo` (not owned by this checkout); listeners come and go, and the bridge logs each
-close with `capture listener disconnected; restoring playback profile` and the `a2dp-sink`
-restore that follows. Earlier checks and speaker sink ids are in git history.
+since 2026-12-22 16:37Z). The card was `headset-head-unit-msbc` once at 02:50Z, with a
+`cat` listener attached to `capture.fifo` (not owned by this checkout); listeners come and go,
+and the bridge logs each close with `capture listener disconnected; restoring playback
+profile` and the `a2dp-sink` restore that follows.
 
 Working today, without the speaker: the `btsnoop` and `drops` reports over a recording, the leak
 check, network playback from another computer, the speaker capture path, and the connect loop.

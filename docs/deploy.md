@@ -44,12 +44,12 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. It ran against
   a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real speaker on the hub. Its
-  status is only the last pass, so a check also needs the file's age and the process: a live
-  check at 2026-12-24 14:15Z saw `link-status` rewritten and `connected`,
-  `stream-status` fresh with the stream linked and flowing on the speaker sink (capture idle on
-  `a2dp-sink`), and `bluetoothctl info` showing the speaker connected. Its history since the
-  capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal
-  shows (see the README's State paragraph and [the baseline report](baseline-report.md)).
+  status is only the last pass, so a check also needs the file's age and the process: see
+  the check recipe in the README's State paragraph (last run 2026-12-24 14:30Z: healthy,
+  capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
+  history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
+  gaps the journal shows (see the README's State paragraph and [the baseline
+  report](baseline-report.md)).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
   DEVICES.json [STATUS_FILE]` runs one pass (observe, and connect if wanted and not connected),
   prints `speaker: <state>` to stdout, writes `STATUS_FILE` when given, and exits 0. If
