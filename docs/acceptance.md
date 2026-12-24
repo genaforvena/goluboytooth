@@ -47,11 +47,11 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 0.1, 0.2 | `rejects address, capture and key`; `rejects spaced and BlueZ link keys`; `accepts ordinary code and placeholders`; `rejects a placeholder with a letter glued on`; `rejects an address in a file name without repeating it`; `rejects other spellings`; `accepts timestamps, UUIDs, hashes and hex dumps` |
 | 1.1 | `lists connects, disconnects and failures`; `truncated, unknown, empty and lossy files are never clean` |
 | 1.2 | `drops pairs each connect with its end, uptime, gap and reason tally`; `drops over many files pairs across files and tallies once` |
-| 2.1 | `a reachable speaker is connected within 30 seconds…` |
+| 2.1 | `a reachable speaker is connected within 30 seconds, whenever it appears` |
 | 2.2 | `kill at any step, then a fresh loop from the same world converges within 30 seconds` |
-| 2.3 | `radio off then on: connected again within 60 seconds…` |
-| 2.4 | `a speaker that never answers is tried at most once per pause…` |
-| 2.5 | `connecting sends only BlueZ calls…` |
+| 2.3 | `radio off then on: connected again within 60 seconds, with nobody touching it` |
+| 2.4 | `a speaker that never answers is tried at most once per pause, and never called connected` |
+| 2.5 | `connecting sends only BlueZ calls, never anything that could move the default output` |
 | 4.1 | `a link gap shorter than the buffer loses no audio`; `real UDP loopback: datagrams arrive, gap holds audio, output resumes in order` |
 | 4.2 | `configured volume is applied at start and logged`; `a changed volume survives a forced pipeline restart`; `a malformed volume file falls back to the default speech volume`; `reconnect reapplies the persisted volume to the new speaker sink`; `a failed volume set is retried until the sink matches the desired level`; `mono HFP sink volume is read and reported during capture`; `volume control: parse, default fallback, and atomic replace` |
 | 4.3 | `stream status reports the linked route, flowing state and fresh write time`; `stream status is not flowing for a stale or not-connected link`; `stream status never claims a healthy route when the move to the speaker fails`; `stream status shows the actual sink and refuses a healthy route when the speaker sink is lost`; `stream status treats non-numeric sink and input ids as absent`; `stream status ignores an out-of-range volume readback` |
