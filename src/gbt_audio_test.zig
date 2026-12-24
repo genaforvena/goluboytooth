@@ -228,10 +228,11 @@ const fake_sleep =
     \\        exec /bin/sleep "$FAKE_WAITER_DELAY"
     \\      fi
     \\    fi
-    \\    if [ -n "${FAKE_PROBE_AT:-}" ] && [ "${FAKE_TICK_FILE:-}" != "" ]; then
+    \\    if [ "$1" = "0.2" ] && [ -n "${FAKE_TICK_FILE:-}" ]; then
     \\      n=0
     \\      [ -f "$FAKE_TICK_FILE" ] && n=$(cat "$FAKE_TICK_FILE")
-    \\      if [ "$n" = "$FAKE_PROBE_AT" ]; then
+    \\      if [ -n "${FAKE_PROBE_AT:-}" ] && [ "$n" -ge "$FAKE_PROBE_AT" ] &&
+    \\        [ ! -f "${FAKE_PROBE_FILE:-}" ]; then
     \\        alive=0
     \\        if [ -f "${FAKE_PW_RECORD_PID_FILE:-/dev/null}" ]; then
     \\          while read -r pid; do
@@ -243,10 +244,6 @@ const fake_sleep =
     \\        grep -o '"capture_flowing":[a-z]*' "$GBT_STREAM_STATUS" >> "$FAKE_PROBE_FILE.tmp" 2>/dev/null || true
     \\        mv "$FAKE_PROBE_FILE.tmp" "$FAKE_PROBE_FILE" 2>/dev/null || true
     \\      fi
-    \\    fi
-    \\    if [ "$1" = "0.2" ] && [ -n "${FAKE_TICK_FILE:-}" ]; then
-    \\      n=0
-    \\      [ -f "$FAKE_TICK_FILE" ] && n=$(cat "$FAKE_TICK_FILE")
     \\      n=$((n + 1))
     \\      printf '%s\n' "$n" > "$FAKE_TICK_FILE"
     \\      if [ -n "${FAKE_RECONNECT_TICK:-}" ] && [ "$n" = "$FAKE_RECONNECT_TICK" ]; then
@@ -269,7 +266,8 @@ const fake_sleep =
     \\        printf 'a2dp-sink\n' > "$FAKE_PROFILE_FILE"
     \\        [ "${FAKE_ATTACK_UNREADABLE_AFTER_RESET:-0}" = 1 ] && : > "$FAKE_PROFILE_FILE.reset-unreadable"
     \\      fi
-    \\      if [ -n "${FAKE_STOP_TICKS:-}" ] && [ "$n" -ge "$FAKE_STOP_TICKS" ]; then
+    \\      if [ -n "${FAKE_STOP_TICKS:-}" ] && [ "$n" -ge "$FAKE_STOP_TICKS" ] &&
+    \\        { [ -z "${FAKE_PROBE_AT:-}" ] || [ -f "${FAKE_PROBE_FILE:-}" ]; }; then
     \\        [ -n "${FAKE_STOP_MARKER:-}" ] && : > "$FAKE_STOP_MARKER"
     \\        kill -TERM "$PPID" 2>/dev/null
     \\        exit 0
@@ -595,7 +593,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                     "( while [ ! -p \"$GBT_CAPTURE_FIFO\" ]; do /bin/sleep 0.01; done; exec cat \"$GBT_CAPTURE_FIFO\" > \"$FAKE_LISTENER_OUT\" ) & r=$!; /bin/sh packaging/gbt-audio.sh; rc=$?; wait $r; exit $rc",
             },
             .environ_map = &env,
-            .timeout = .{ .duration = .{ .raw = .fromSeconds(15), .clock = .awake } },
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(45), .clock = .awake } },
         })
     else
         try std.process.run(arena, io, .{
@@ -1411,7 +1409,9 @@ test "mid-session source gap during waiter poll restarts the recorder" {
 
     // The first waiter poll stalls for two seconds while the source disappears for one
     // verify tick and returns; the returned source must start a live recorder, not leave
-    // capture reported flowing with a stale capstop and no pw-record.
+    // capture reported flowing with a stale capstop and no pw-record. The probe is written
+    // on the first verify tick at or after tick 22, and the fake stops the bridge only
+    // once the probe exists, so a slow or loaded runner cannot outrun the observation.
     const f = try runBridge(arena, .{
         .listener_reattach = true,
         .link_word = "connected\n",
