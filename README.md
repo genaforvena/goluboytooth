@@ -58,15 +58,15 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop service active), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-24 10:15Z, saw the same link and stream (speaker sink 2012631, volume 40, battery
-100%) with no capture listener attached: the card was on `a2dp-sink`, `a2dp-sink` was
-available, and capture was idle. The bridge journal shows the capture profile selected at
-10:02:51Z and again at 10:07:35Z (`capture profile headset-head-unit-cvsd selected`), then
-`capture listener disconnected; restoring playback profile` and `capture profile restored to
-a2dp-sink` at 10:07:57Z, followed by the stream relinking to the speaker sink and volume 40%
-reapplied. Earlier checks (09:59Z, speaker sink 2007324; 09:05Z, 1987861; 08:29Z, 1978085;
-08:16Z, 1972811) saw the same link and stream with capture idle and listeners attaching and
-closing between checks; they are in git history.
+2026-12-24 10:33Z, saw the same link and stream (speaker sink 2021378, volume 40, battery
+100%) with a capture listener attached: the card was on `headset-head-unit-cvsd`, capture was
+flowing (RMS 60–351, nonzero 98–100%) and `a2dp-sink` was available. The bridge journal shows
+the capture profile selected at 10:17:57Z, `capture listener disconnected; restoring playback
+profile` and `capture profile restored to a2dp-sink` at 10:23:01Z, then the capture profile
+selected again at 10:33:01Z, each followed by the stream relinking to the speaker sink and
+volume 40% reapplied. Earlier checks (10:15Z, speaker sink 2012631, capture idle; 09:59Z,
+2007324; 09:05Z, 1987861; 08:29Z, 1978085; 08:16Z, 1972811) saw the same link and stream,
+with listeners attaching and closing between checks; they are in git history.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
 `headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
