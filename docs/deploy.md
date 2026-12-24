@@ -180,9 +180,12 @@ waiter kills its `pw-record` child immediately with KILL on TERM, and the reaper
 seconds for the waiter to exit before KILLing the waiter) and, whenever no listener is attached, restores
 `a2dp-sink` from the card's observed active profile, so `kill -9` during a capture does not
 leave the speaker stuck on the capture profile. An unreadable active profile is UNKNOWN: the
-bridge still tries one bounded `a2dp-sink` restore at each bridge start and after each capture
-ends (not every monitor tick), so a card stranded by `kill -9` is not left unplayable and a failed
-read does not cause repeated profile calls. A normal bridge stop (TERM or INT) also stops the
+bridge tries one bounded `a2dp-sink` restore at each bridge start and after each capture
+session ends (not every monitor tick), so a card stranded by `kill -9` is not left unplayable.
+The attempt resets at the end of each capture session, so while a listener keeps reopening the
+FIFO against a missing card the journal shows `audio: capture profile restore failed; profile
+unreadable, not retrying` once per session end (observed 2026-12-24 14:51Z onward, every 7-8 s
+while the speaker was off). A normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
 `cat ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` (one listener; the pipe is
