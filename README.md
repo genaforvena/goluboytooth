@@ -7,9 +7,12 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the Bose is connected and is Mishe's voice in the house. Mishe's `speaker` role
-(tauftauf plant) speaks and acknowledges through the gbt hub with `netaudio send` while
-`~/.config/goluboytooth/link-status` says `connected`. **Milestone 1** is the Bose as both Mishe's
+**State:** the speaker is currently off or unreachable (`link-status` says `not-connected`,
+`bluetoothctl info` says `Connected: no`): it dropped at 2026-12-24 14:51:48Z and the connect
+loop has logged `speaker: UNKNOWN (unreachable)` since 14:51:59Z. When connected, the Bose is
+Mishe's voice in the house and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges
+through the gbt hub with `netaudio send` while `~/.config/goluboytooth/link-status` says
+`connected`. **Milestone 1** is the Bose as both Mishe's
 mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `verified`, while the capture path
 is proven by no-radio tests; live HFP speech on this host was heard on 2026-12-21 through
 `headset-head-unit-cvsd` (capture RMS
@@ -61,8 +64,12 @@ the last minute), `cat ~/.config/goluboytooth/stream-status` (must be under 30 s
 `linked` and `flowing` true cover playback, `capture_flowing`, `capture_rms` and
 `capture_nonzero_share` cover capture), `systemctl --user is-active goluboytooth.service
 goluboytooth-audio.service`, `pactl get-default-sink` (must be unchanged), and
-`bluetoothctl info` (`Connected: yes`). At 2026-12-24 14:30Z that check was healthy:
-`link-status` rewritten 14:30:18Z `connected`; `stream-status` written 14:30:22Z with
+`bluetoothctl info` (`Connected: yes`). At 2026-12-24 17:31:39Z the speaker was unreachable:
+`link-status` rewritten 17:31:35Z `not-connected`; `stream-status` written 17:31:37Z with
+`link:"not-connected"`, `linked:false`, `flowing:false`, `error:"no_speaker_sink"`,
+`speaker_sink:null`, `card_profile:null`; both units active; default sink unchanged (the
+S/PDIF output); `bluetoothctl info` `Connected: no`. The last healthy check was 2026-12-24
+14:30Z: `link-status` rewritten 14:30:18Z `connected`; `stream-status` written 14:30:22Z with
 `linked:true`, `flowing:true`, `volume:40`, `error:null`, `a2dp_sink_available:true` on
 speaker sink 2103414; capture flowing on `headset-head-unit-cvsd` (RMS 904, nonzero 100%);
 both units active; default sink the S/PDIF output; battery 100%. A capture listener was
@@ -70,7 +77,8 @@ attached (`cat` on `capture.fifo`); the bridge journal since 14:00Z had no error
 capture profile selected at 14:22:44Z and 14:27:30Z and each selection followed by the stream
 relinking and volume 40% reapplied. Earlier checks were healthy too, with capture idle on
 `a2dp-sink` or flowing on `headset-head-unit-cvsd` as listeners came and went; they are in
-git history.
+git history. The bridge logged `speaker sink lost; waiting for it to return` at 14:51:49Z,
+just after the speaker dropped.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). The card was `headset-head-unit-msbc` once at 02:50Z, with a
 `cat` listener attached to `capture.fifo` (not owned by this checkout); listeners come and go,
