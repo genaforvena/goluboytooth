@@ -58,12 +58,12 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop service active), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest checks,
-2026-12-24 11:48Z and 14:03Z, saw the same link and stream (speaker sink 2092960 at 14:03Z,
-volume 40, battery 100%); at 11:48Z capture was flowing (RMS 381, nonzero 99%) on
-`headset-head-unit-cvsd`, and at 14:03Z capture was idle on `a2dp-sink` (`a2dp-sink`
-available). The bridge journal since 11:49Z shows no error, with capture listeners attaching
-(profile selected 13:00:17Z, 13:11:22Z, 13:26:27Z, 13:41:31Z, 13:56:35Z) and closing (profile restored
-to `a2dp-sink` 13:01:22Z, 13:16:26Z, 13:31:30Z, 13:46:35Z, 13:57:40Z), each followed by the stream
+2026-12-24 14:03Z and 14:08Z, saw the same link and stream (speaker sink 2096450 at 14:08Z,
+volume 40, battery 100%); at 14:03Z capture was idle on `a2dp-sink` (`a2dp-sink` available),
+and at 14:08Z capture was flowing (RMS 1163, nonzero 100%) on `headset-head-unit-cvsd`. The
+bridge journal since 13:57Z shows no error, with capture listeners attaching (profile selected
+13:56:35Z, 14:07:40Z) and closing (profile restored to `a2dp-sink` 13:57:40Z; the 14:07:40Z
+listener was still attached at 14:08:28Z), each attach and close followed by the stream
 relinking to the speaker sink and volume 40% reapplied. Earlier checks saw the same link and
 stream with listeners attaching and closing between checks; they are in git history.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
