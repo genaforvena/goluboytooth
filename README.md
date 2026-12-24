@@ -18,7 +18,8 @@ while `headset-head-unit-msbc` delivered comfort noise (capture RMS 12–38, non
 listener zero-crossing count ~6200, no speech). The bridge-owned FIFO capture target
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-cvsd` by
 default on open (`GBT_CAPTURE_PROFILE` overrides) and restores `a2dp-sink` on close while
-playback relinks, and `stream-status` publishes
+playback relinks; a mid-session capture source change or gap keeps the listener attached and
+restarts recording on the new source. `stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the capture
 content level `capture_rms` and `capture_nonzero_share` (null when idle or stale, so a flowing
 but digitally silent microphone reads RMS 0), and the card's active

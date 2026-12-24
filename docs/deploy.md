@@ -161,7 +161,11 @@ capture end and probes for an attached reader with a zero-byte non-blocking open
 (`dd oflag=nonblock`, which fails with `ENXIO` once the last reader closes), so no bytes are
 injected into the audio stream. When the reader is gone the waiter stops `pw-record` with TERM
 and escalates to KILL after one second even when the recorder ignores `EPIPE` or TERM, and a
-listener that closes early is never reported flowing. On
+listener that closes early is never reported flowing. A mid-session source id change or a
+transient source gap keeps the listener attached: the waiter stops the current recorder
+without closing the FIFO writer, `capture_flowing` goes false (and `capture_error` is
+`no_capture_source` during a gap), and the recording restarts on the new source without
+restoring `a2dp-sink`. On
 startup it reaps a capture process left by a killed bridge (pidfile
 `<stream-status>.capture.pid` records the capture waiter's own PID, not the bridge exit's; the
 waiter kills its `pw-record` child immediately with KILL on TERM, and the reaper waits up to three
