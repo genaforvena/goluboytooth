@@ -30,15 +30,22 @@ pub const Bluez = struct {
 
     pub fn connect(b: *Bluez) !void {
         // A link that BlueZ still reports as connected can be stale (the speaker went away;
-        // ConnectProfile then fails with Host is down). Give the audio-profile attempt half
-        // the connect budget, leaving the other half to tear the link down and rebuild it.
-        const profile_timeout_s = @max(1, @divTrunc(b.connect_timeout_s, 2));
-        const reset_timeout_s = @max(1, b.connect_timeout_s - @divTrunc(b.connect_timeout_s, 2));
+        // ConnectProfile then fails with Host is down). The whole connect gets one deadline:
+        // the audio-profile attempt may use at most its first half, leaving the rest to tear
+        // the link down and rebuild it. Resetting the deadline from now would let a slow
+        // object-tree read push the pass past the connect budget.
+        const total_s = @max(1, b.connect_timeout_s);
+        const started = Io.Clock.Timestamp.now(b.io, .awake);
+        const deadline = started.addDuration(.{ .raw = .fromSeconds(total_s), .clock = .awake });
+        const profile_deadline = started.addDuration(.{
+            .raw = .fromSeconds(@min(total_s, @max(1, @divTrunc(total_s, 2)))),
+            .clock = .awake,
+        });
         var path_buf: [256]u8 = undefined;
         var path_len: usize = 0;
 
         const reset = blk: {
-            var c: dbus.Connection = try .open(b.io, b.bus, b.connect_timeout_s, b.buf);
+            var c: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
             defer c.close();
             const found = try b.look(&c);
             // The path points into `buf`, which the next reply overwrites.
@@ -56,7 +63,7 @@ pub const Bluez = struct {
                 return;
             }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
-            c.setTimeout(b.io, profile_timeout_s);
+            c.setDeadline(profile_deadline);
             _ = c.call(.{
                 .destination = "org.bluez",
                 .path = path_buf[0..path_len],
@@ -68,7 +75,7 @@ pub const Bluez = struct {
         };
         if (!reset) return;
 
-        var r: dbus.Connection = try .open(b.io, b.bus, reset_timeout_s, b.buf);
+        var r: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
         defer r.close();
         _ = r.call(.{
             .destination = "org.bluez",
@@ -221,6 +228,8 @@ const World = struct {
     /// The A2DP profile connect fails or is never answered while the old link is up.
     profile_refuses: bool = false,
     profile_silent: bool = false,
+    /// Delay the object-tree reply, as a slow or lying bus can.
+    look_delay_ms: u32 = 0,
     connects: u32 = 0,
     profile_connects: u32 = 0,
     disconnects: u32 = 0,
@@ -357,6 +366,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         var sig: []const u8 = "";
         var kind: u8 = 2;
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
+            if (w.look_delay_ms > 0) try io.sleep(.fromMilliseconds(w.look_delay_ms), .awake);
             sig = "a{oa{sa{sv}}}";
             try w.objects(&b);
         } else if (memberIs(fields, "ConnectProfile")) {
@@ -456,6 +466,36 @@ test "a stale link whose audio profile never answers is torn down and rebuilt wi
     try std.testing.expectEqual(1, w.disconnects);
     try std.testing.expectEqual(1, w.connects);
     try std.testing.expectEqual(0, w.other);
+}
+
+test "a slow object tree reply plus a silent profile stays within the connect budget" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
+            for (0..n) |_| try serve(i, s, world);
+        }
+    };
+    var w: World = .{ .link = true, .profile_silent = true, .look_delay_ms = 1500 };
+    var served = try io.concurrent(S.all, .{ io, &server, &w, 2 });
+    defer served.cancel(io) catch {};
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
+    const started = Io.Clock.Timestamp.now(io, .awake);
+    try bluez.connect();
+    const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
+    try served.await(io);
+    try std.testing.expect(w.link and w.audio);
+    // One connect() is given connect_timeout_s in all, including the object-tree read.
+    // Timeouts reset from now would allow 1.5 s look + 1 s profile + 1 s reset = 3.5 s.
+    try std.testing.expect(elapsed_ms <= 2200);
 }
 
 test "connecting sends only BlueZ calls, never anything that could move the default output" {

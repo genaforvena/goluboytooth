@@ -249,11 +249,16 @@ pub const Connection = struct {
     /// Connect, authenticate and say Hello. Everything done on the connection, this included, must
     /// finish within `seconds`. `buf` is scratch space for the Hello reply.
     pub fn open(io: Io, path: []const u8, seconds: i64, buf: []u8) !Connection {
+        return openUntil(io, path, .fromNow(io, .{ .raw = .fromSeconds(seconds), .clock = .awake }), buf);
+    }
+
+    /// Same as `open`, with one absolute deadline shared by every call on the connection.
+    pub fn openUntil(io: Io, path: []const u8, deadline: Io.Clock.Timestamp, buf: []u8) !Connection {
         const address: Io.net.UnixAddress = try .init(path);
         var c: Connection = .{
             .io = io,
             .stream = try address.connect(io),
-            .deadline = .{ .deadline = .fromNow(io, .{ .raw = .fromSeconds(seconds), .clock = .awake }) },
+            .deadline = .{ .deadline = deadline },
         };
         errdefer c.close();
         try c.authenticate();
@@ -270,10 +275,10 @@ pub const Connection = struct {
         c.stream.close(c.io);
     }
 
-    /// Give the calls still to come on this connection their own deadline, so one slow
-    /// attempt inside a pass cannot consume the whole connect budget.
-    pub fn setTimeout(c: *Connection, io: Io, seconds: i64) void {
-        c.deadline = .{ .deadline = .fromNow(io, .{ .raw = .fromSeconds(seconds), .clock = .awake }) };
+    /// Give the calls still to come on this connection an absolute deadline, so one slow
+    /// attempt inside a pass cannot push the whole connect past its budget.
+    pub fn setDeadline(c: *Connection, deadline: Io.Clock.Timestamp) void {
+        c.deadline = .{ .deadline = deadline };
     }
 
     fn send(c: *Connection, data: []const u8) !void {
