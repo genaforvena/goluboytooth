@@ -58,15 +58,15 @@ the audio service logged the speaker sink lost at 21:36:31Z and the stream linke
 Live checks recorded since 2026-12-20 14:00Z stay healthy: each saw
 `link-status` fresh and `connected` (the loop process alive), `stream-status` `linked` and
 `flowing` on the speaker sink, and the hub's default sink unchanged. The latest,
-2026-12-24 08:01Z, saw the same link and stream (speaker sink 1967493, volume 40, battery
+2026-12-24 08:16Z, saw the same link and stream (speaker sink 1972811, volume 40, battery
 100%) with no capture listener attached: the card was on `a2dp-sink`, `a2dp-sink` was
-available, and capture was idle. The bridge journal shows a listener attached at 07:53:55Z
-(card on `headset-head-unit-cvsd`) and closed at 07:58:59Z (`capture listener disconnected;`
-`restoring playback profile`, `capture profile restored to a2dp-sink`). The check before it,
-at 07:53Z, saw the same link and stream (speaker sink 1962192) with no capture listener
-attached; the one at 07:24Z saw a capture listener attached and recording: the card was on
-`headset-head-unit-cvsd`, `a2dp-sink` was available, capture was flowing (RMS 561, nonzero
-99%) and the stream was still linked to the speaker sink (then 1955168).
+available, and capture was idle. The bridge journal shows a capture listener attached at
+08:09:00Z and again at 08:09:41Z (`capture profile headset-head-unit-cvsd selected`) and
+closed at 08:14:06Z (`capture listener disconnected;` `restoring playback profile`,
+`capture profile restored to a2dp-sink`). The check before it, at 08:01Z, saw the same link
+and stream (speaker sink 1967493) with no capture listener attached, after a listener that
+attached at 07:53:55Z and closed at 07:58:59Z; the one at 07:53Z saw the same link and stream
+(speaker sink 1962192) with no capture listener attached.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). At 14:19Z on 2026-12-22 a listener was attached: the card was
 `headset-head-unit-cvsd`, capture was flowing (RMS 10, nonzero 96%) and `a2dp-sink` was
