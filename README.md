@@ -10,7 +10,7 @@ killed, reset or switched off, and the system comes back without a human.
 **State:** the Bose is connected and is Mishe's voice in the house. Mishe's `speaker` role
 (tauftauf plant) speaks and acknowledges through the gbt hub with `netaudio send` while
 `~/.config/goluboytooth/link-status` says `connected`. **Milestone 1** is the Bose as both Mishe's
-mouth and ears: row 4.5 is `verified` in [Acceptance](docs/acceptance.md), because the capture path
+mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `todo` again, while the capture path
 is proven by no-radio tests; live HFP speech on this host was heard on 2026-12-21 through
 `headset-head-unit-cvsd` (capture RMS
 42–675 quiet, listener RMS 50–1000, zero-crossing count 1100–2700, Russian speech transcribed),
@@ -19,7 +19,11 @@ listener zero-crossing count ~6200, no speech). The bridge-owned FIFO capture ta
 `~/.config/goluboytooth/capture.fifo` (s16le mono 16 kHz) selects `headset-head-unit-cvsd` by
 default on open (`GBT_CAPTURE_PROFILE` overrides) and restores `a2dp-sink` on close while
 playback relinks; a mid-session capture source change or gap keeps the listener attached and
-restarts recording on the new source. `stream-status` publishes
+restarts recording on the new source. Known open defect: if the card's profile is reset to
+`a2dp-sink` from outside the bridge mid-session (for example after an SCO link drop), the bridge
+does not re-select the capture profile; the listener stays attached and `stream-status` shows
+`capture_flowing: false` and `capture_error: no_capture_source` with `card_profile: a2dp-sink`.
+`stream-status` publishes
 `capture_device`, `capture_target`, `capture_flowing` and `capture_error`, plus the capture
 content level `capture_rms` and `capture_nonzero_share` (null when idle or stale, so a flowing
 but digitally silent microphone reads RMS 0), and the card's active
