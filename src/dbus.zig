@@ -270,6 +270,12 @@ pub const Connection = struct {
         c.stream.close(c.io);
     }
 
+    /// Give the calls still to come on this connection their own deadline, so one slow
+    /// attempt inside a pass cannot consume the whole connect budget.
+    pub fn setTimeout(c: *Connection, io: Io, seconds: i64) void {
+        c.deadline = .{ .deadline = .fromNow(io, .{ .raw = .fromSeconds(seconds), .clock = .awake }) };
+    }
+
     fn send(c: *Connection, data: []const u8) !void {
         var w = c.stream.writer(c.io, &.{});
         w.interface.writeAll(data) catch return error.BusClosed;

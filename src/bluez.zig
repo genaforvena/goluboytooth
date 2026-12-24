@@ -29,21 +29,58 @@ pub const Bluez = struct {
     }
 
     pub fn connect(b: *Bluez) !void {
-        var c: dbus.Connection = try .open(b.io, b.bus, b.connect_timeout_s, b.buf);
-        defer c.close();
-        const found = try b.look(&c);
-        // The path points into `buf`, which the next reply overwrites.
+        // A link that BlueZ still reports as connected can be stale (the speaker went away;
+        // ConnectProfile then fails with Host is down). Give the audio-profile attempt half
+        // the connect budget, leaving the other half to tear the link down and rebuild it.
+        const profile_timeout_s = @max(1, @divTrunc(b.connect_timeout_s, 2));
+        const reset_timeout_s = @max(1, b.connect_timeout_s - @divTrunc(b.connect_timeout_s, 2));
         var path_buf: [256]u8 = undefined;
-        const path = found.path orelse return error.NoDevice;
-        if (path.len > path_buf.len) return error.BadMessage;
-        @memcpy(path_buf[0..path.len], path);
-        _ = try c.call(.{
-            .destination = "org.bluez",
-            .path = path_buf[0..path.len],
-            .interface = "org.bluez.Device1",
+        var path_len: usize = 0;
+
+        const reset = blk: {
+            var c: dbus.Connection = try .open(b.io, b.bus, b.connect_timeout_s, b.buf);
+            defer c.close();
+            const found = try b.look(&c);
+            // The path points into `buf`, which the next reply overwrites.
+            const path = found.path orelse return error.NoDevice;
+            if (path.len > path_buf.len) return error.BadMessage;
+            @memcpy(path_buf[0..path.len], path);
+            path_len = path.len;
+            if (!found.link) {
+                _ = try c.call(.{
+                    .destination = "org.bluez",
+                    .path = path_buf[0..path_len],
+                    .interface = "org.bluez.Device1",
+                    .member = "Connect",
+                }, b.buf);
+                return;
+            }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
-            .member = if (found.link) "ConnectProfile" else "Connect",
-            .arg = if (found.link) audio_sink else null,
+            c.setTimeout(b.io, profile_timeout_s);
+            _ = c.call(.{
+                .destination = "org.bluez",
+                .path = path_buf[0..path_len],
+                .interface = "org.bluez.Device1",
+                .member = "ConnectProfile",
+                .arg = audio_sink,
+            }, b.buf) catch break :blk true;
+            break :blk false;
+        };
+        if (!reset) return;
+
+        var r: dbus.Connection = try .open(b.io, b.bus, reset_timeout_s, b.buf);
+        defer r.close();
+        _ = r.call(.{
+            .destination = "org.bluez",
+            .path = path_buf[0..path_len],
+            .interface = "org.bluez.Device1",
+            .member = "Disconnect",
+        }, b.buf) catch {};
+        _ = try r.call(.{
+            .destination = "org.bluez",
+            .path = path_buf[0..path_len],
+            .interface = "org.bluez.Device1",
+            .member = "Connect",
         }, b.buf);
     }
 
@@ -181,10 +218,14 @@ const World = struct {
     audio: bool = false,
     refuses: bool = false,
     silent: bool = false,
+    /// The A2DP profile connect fails or is never answered while the old link is up.
+    profile_refuses: bool = false,
+    profile_silent: bool = false,
     connects: u32 = 0,
     profile_connects: u32 = 0,
-    /// Calls that are neither reads of the object tree nor connects of the speaker. Should stay 0:
-    /// nothing the loop sends may touch the default audio output.
+    disconnects: u32 = 0,
+    /// Calls that are neither reads of the object tree nor BlueZ calls on the speaker. Should
+    /// stay 0: nothing the loop sends may touch the default audio output.
     other: u32 = 0,
 
     fn objects(w: World, b: *dbus.Builder) !void {
@@ -320,7 +361,14 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
             try w.objects(&b);
         } else if (memberIs(fields, "ConnectProfile")) {
             w.profile_connects += 1;
-            if (std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
+            if (w.profile_silent) continue;
+            if (w.profile_refuses or std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
+        } else if (memberIs(fields, "Disconnect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
+            w.disconnects += 1;
+            if (!w.link) kind = 3 else {
+                w.link = false;
+                w.audio = false;
+            }
         } else if (memberIs(fields, "Connect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.connects += 1;
             if (w.silent) continue;
@@ -389,12 +437,31 @@ test "a link without sound gets the audio profile connected" {
     try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(0, w.connects);
+    try std.testing.expectEqual(0, w.disconnects);
+}
+
+test "a stale link whose audio profile refuses is torn down and rebuilt" {
+    var w: World = .{ .link = true, .profile_refuses = true };
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 4, reconcile.connect_s));
+    try std.testing.expectEqual(1, w.profile_connects);
+    try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expectEqual(1, w.connects);
+    try std.testing.expectEqual(0, w.other);
+}
+
+test "a stale link whose audio profile never answers is torn down and rebuilt within budget" {
+    var w: World = .{ .link = true, .profile_silent = true };
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 4, 2));
+    try std.testing.expectEqual(1, w.profile_connects);
+    try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expectEqual(1, w.connects);
+    try std.testing.expectEqual(0, w.other);
 }
 
 test "connecting sends only BlueZ calls, never anything that could move the default output" {
-    for ([_]World{ .{}, .{ .link = true } }) |start| {
+    for ([_]World{ .{}, .{ .link = true }, .{ .link = true, .profile_refuses = true } }) |start| {
         var w = start;
-        _ = try passAgainst(&w, 3, reconcile.connect_s);
+        _ = try passAgainst(&w, if (start.profile_refuses) 4 else 3, reconcile.connect_s);
         try std.testing.expectEqual(0, w.other);
     }
 }
