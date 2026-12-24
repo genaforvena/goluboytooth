@@ -165,10 +165,12 @@ listener that closes early is never reported flowing. A mid-session source id ch
 transient source gap keeps the listener attached: the waiter stops the current recorder
 without closing the FIFO writer, `capture_flowing` goes false (and `capture_error` is
 `no_capture_source` during a gap), and the recording restarts on the new source without
-restoring `a2dp-sink`. Known open defect (row 4.5 is `todo`): if the card profile is reset to
+restoring `a2dp-sink`. If the card profile is reset to
 `a2dp-sink` from outside the bridge mid-session (for example after an SCO link drop), the bridge
-does not re-select the capture profile; the listener stays attached and `stream-status` shows
-`capture_flowing: false` and `capture_error: no_capture_source` with `card_profile: a2dp-sink`.
+observes that the card left the capture profile and re-selects it so capture resumes without the
+listener closing. When the card profile read is temporarily unreadable and no capture source is
+present, it makes at most three blind attempts per reset, so a transient `pactl` failure does not
+strand the card until the listener reconnects.
 On startup it reaps a capture process left by a killed bridge (pidfile
 `<stream-status>.capture.pid` records the capture waiter's own PID, not the bridge exit's; the
 waiter kills its `pw-record` child immediately with KILL on TERM, and the reaper waits up to three
