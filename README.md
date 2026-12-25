@@ -71,23 +71,21 @@ only while it sees the speaker sink, so with the speaker connected the service m
 and an empty result means a stalled audio service even when the unit is active and the status
 files are fresh; with no speaker sink the empty result is expected and matches
 `error:"no_speaker_sink"`), `pactl get-default-sink`
-(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 03:35Z the
-speaker was still unreachable and the listener was missing: `link-status` rewritten 03:35:28Z
-`not-connected`; `stream-status` written 03:35:32Z with `link:"not-connected"`,
+(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 05:50Z the
+speaker was still unreachable: `link-status` rewritten 05:50:37Z `not-connected`;
+`stream-status` written 05:50:43Z with `link:"not-connected"`, `link_fresh:true`,
 `linked:false`, `flowing:false`, `error:"no_speaker_sink"`, `speaker_sink:null`,
-`card_profile:null`; both units active; `ss -lunp | grep ':47990'` empty and `netaudio send
-127.0.0.1 47990` exited 1 after 5 s with the unreachable line; default sink unchanged (the
-S/PDIF output); `bluetoothctl info` `Connected: no`. The audio service was started at
-2026-12-24 16:37:38Z and is waiting for the speaker sink, with a capture waiter blocked on
-`capture.fifo`. At 2026-12-24 17:31:39Z the speaker was unreachable:
-`link-status` rewritten 17:31:35Z `not-connected`; `stream-status` written 17:31:37Z with
-`link:"not-connected"`, `linked:false`, `flowing:false`, `error:"no_speaker_sink"`,
-`speaker_sink:null`, `card_profile:null`; both units active; default sink unchanged (the
-S/PDIF output); `bluetoothctl info` `Connected: no`. The last healthy check was 2026-12-24
-14:30Z: `link-status` rewritten 14:30:18Z `connected`; `stream-status` written 14:30:22Z with
-`linked:true`, `flowing:true`, `volume:40`, `error:null`, `a2dp_sink_available:true` on
-speaker sink 2103414; capture flowing on `headset-head-unit-cvsd` (RMS 904, nonzero 100%);
-both units active; default sink the S/PDIF output; battery 100%. A capture listener was
+`card_profile:null`; both units active; `ss -lunp | grep ':47990'` empty (expected with no
+speaker sink) and `netaudio send 127.0.0.1 47990` exited 1 after 5 s with the unreachable
+line; default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker
+paired and bonded with `Connected: no`. The audio service was started at 2026-12-24 16:37:38Z
+and is waiting for the speaker sink, with a capture waiter blocked on `capture.fifo`. Earlier
+unreachable checks (03:35Z, 17:31Z) were the same and are in git history. The last healthy check
+was 2026-12-24 14:30Z: `link-status` rewritten 14:30:18Z `connected`; `stream-status` written
+14:30:22Z with `linked:true`, `flowing:true`, `volume:40`, `error:null`,
+`a2dp_sink_available:true` on speaker sink 2103414; capture flowing on
+`headset-head-unit-cvsd` (RMS 904, nonzero 100%); both units active; default sink the S/PDIF
+output; battery 100%. A capture listener was
 attached (`cat` on `capture.fifo`); the bridge journal since 14:00Z had no error, with the
 capture profile selected at 14:22:44Z and 14:27:30Z and each selection followed by the stream
 relinking and volume 40% reapplied. Earlier checks were healthy too, with capture idle on

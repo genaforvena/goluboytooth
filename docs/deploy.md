@@ -49,8 +49,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph (last check 2026-12-24
-  17:31Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy
+  the process: see the check recipe in the README's State paragraph (last check 2026-12-25
+  05:50Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy
   check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
   history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
   gaps the journal shows (see the README's State paragraph and [the baseline
