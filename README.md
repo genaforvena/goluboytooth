@@ -20,12 +20,13 @@ still reports active and `stream-status` stays fresh with `error:"no_speaker_sin
 listener attaches in short sessions: `audio_listener.py` (a tauftauf plant process) opens and
 closes `~/.config/goluboytooth/capture.fifo`, the bridge switches the card to
 `headset-head-unit-cvsd` while one is attached, and restores `a2dp-sink` and relinks when it
-closes. Since the 14:14Z reconnect the bridge journal shows 27 `capture profile
-headset-head-unit-cvsd selected` lines and 26 `capture profile restored to a2dp-sink` lines
-(14:22:01Z–16:47:00Z), each close relinking the stream at volume 40%. The 15:57Z check caught
+closes. Since the 14:14Z reconnect the bridge journal shows 31 `capture profile
+headset-head-unit-cvsd selected` lines and 29 `capture profile restored to a2dp-sink` lines
+(14:22:01Z–17:21:06Z), each close relinking the stream at volume 40%. The 15:57Z check caught
 one listener attached (`card_profile:"headset-head-unit-cvsd"`, `capture_flowing:true`,
-RMS 85, nonzero 98%); it closed at 15:59:07Z, and the last session opened at 16:42:18Z and
-closed at 16:47:00Z. At 16:53Z no listener was attached (`card_profile:"a2dp-sink"`,
+RMS 85, nonzero 98%); it closed at 15:59:07Z. Later sessions opened at 16:57:00Z and 16:57:25Z
+(closed 16:58:48Z), 17:08:49Z (closed 17:10:00Z) and 17:20:01Z (closed 17:21:06Z). At 17:28Z
+no listener was attached (`card_profile:"a2dp-sink"`,
 `capture_flowing:false`). For the current state read `card_profile` and `capture_flowing` in
 `stream-status`. **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 in
 [Acceptance](docs/acceptance.md) is `verified`,
@@ -85,16 +86,18 @@ only while it sees the speaker sink, so with the speaker connected the service m
 and an empty result means a stalled audio service even when the unit is active and the status
 files are fresh; with no speaker sink the empty result is expected and matches
 `error:"no_speaker_sink"`), `pactl get-default-sink`
-(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 16:53Z the
-speaker was connected: `link-status` rewritten 16:53:22Z `connected`; `stream-status` written
-16:53:21Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
-`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2356271`, `a2dp_sink_available:true`,
+(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 17:28Z the
+speaker was connected: `link-status` rewritten 17:28:09Z `connected`; `stream-status` written
+17:28:13Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
+`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2368191`, `a2dp_sink_available:true`,
 `card_profile:"a2dp-sink"`, `capture_flowing:false`, `capture_error:null`,
 `capture_rms:null`; both units active (loop MainPID 2407633 since 2026-12-24 16:27:33Z,
 audio MainPID 2484624 since 16:37:38Z, NRestarts=0); `ss -lunp | grep ':47990'` showed
 `netaudio` pid 388261 listening on `0.0.0.0:47990`; `netaudio send 127.0.0.1 47990 </dev/null`
 exited 0; default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker
 paired, bonded and `Connected: yes`, battery 100%; persisted volume 40. The previous check, at
+2026-12-25 16:53Z, was the same idle state on speaker sink 2356271
+(`link-status` rewritten 16:53:22Z, `stream-status` written 16:53:21Z). An earlier check, at
 2026-12-25 15:57Z, caught a capture listener attached: `stream-status` written 15:57:33Z with
 `speaker_sink`/`stream_sink` `2338500`, `card_profile:"headset-head-unit-cvsd"`,
 `capture_flowing:true`, `capture_rms:85`, `capture_nonzero_share:98`; the listener closed at

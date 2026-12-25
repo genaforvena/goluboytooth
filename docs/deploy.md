@@ -50,14 +50,17 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  16:53Z: speaker connected, `link-status` `connected`, `stream-status` written 16:53:21Z,
-  linked and flowing at volume 40 on speaker sink 2356271, `card_profile:"a2dp-sink"`,
+  17:28Z: speaker connected, `link-status` `connected`, `stream-status` written 17:28:13Z,
+  linked and flowing at volume 40 on speaker sink 2368191, `card_profile:"a2dp-sink"`,
   `capture_flowing:false`, `netaudio` listening on UDP 47990, both units active, default sink
-  unchanged). An earlier check at 2026-12-25 15:57Z caught a capture listener attached
+  unchanged). The previous check at 16:53Z was the same idle state on speaker sink 2356271.
+  An earlier check at 2026-12-25 15:57Z caught a capture listener attached
   (`card_profile:"headset-head-unit-cvsd"`, capture flowing, RMS 85, nonzero 98%, speaker sink
   2338500); the listener closed at 15:59:07Z and the stream relinked at volume 40%. Since the
-  14:14Z reconnect the bridge journal shows 27 capture profile selections and 26 restores to
-  `a2dp-sink` (14:22:01Z–16:47:00Z), each close relinking the stream at volume 40%. It had been
+  14:14Z reconnect the bridge journal shows 31 capture profile selections and 29 restores to
+  `a2dp-sink` (14:22:01Z–17:21:06Z), each close relinking the stream at volume 40%; the last
+  three sessions ran 16:57:00Z–16:58:48Z, 17:08:49Z–17:10:00Z and 17:20:01Z–17:21:06Z. It had
+  been
   unreachable from 2026-12-24
   14:51:48Z to 2026-12-25 14:14:19Z
   (23h22m), then reconnected with a 9-second sink-loss blip at 14:14:40Z; the 08:15Z check saw it
