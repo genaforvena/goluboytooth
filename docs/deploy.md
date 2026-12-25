@@ -266,8 +266,9 @@ Run it with:
 
 Use a free port, not 47990: on the hub, when the speaker sink exists, the running audio service
 already listens there, and the receiver exits 1 with
-`netaudio: cannot bind the receive address (in use or unavailable)` on stderr (when the speaker
-sink is absent the audio service is not listening on 47990). The ports below (47992, 47991) are
+`netaudio: cannot bind the receive address (in use or unavailable)` on stderr (when the bridge
+has had no speaker sink since it started, nothing listens on 47990; if the sink was lost after
+the receiver started, 47990 stays bound and answers NOT-READY). The ports below (47992, 47991) are
 only examples; if one is still busy, pick another. `netaudio receive` exits on SIGTERM, but the
 port can stay bound for a moment after `kill`, so a rerun right away may fail to bind: wait a
 second or pick another port. After a kill that raced an in-flight send, the old receiver kept the
@@ -420,8 +421,9 @@ machine is unrecorded (owner exercise, row 4.7).
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
 the client pipeline pointing at the loopback receiver's port (the example uses 47992, a free
 port), never 47990: while the hub audio service runs, 47990 is the live house bridge and would
-play the audio to the speaker, and with no speaker sink nothing answers on 47990 so the sender
-exits 1 after 5 seconds.
+play the audio to the speaker, and with no speaker sink the sender exits 1 (at once with
+`netaudio: route not ready (speaker link is not connected or its status is stale)` when the
+receiver was already bound, or after 5 seconds when no receiver is listening).
 
 ## Hardware verification (on the real speaker)
 

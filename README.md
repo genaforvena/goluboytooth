@@ -21,8 +21,8 @@ the connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z. `link-sta
 and the stream on the default S/PDIF sink (`544745`). The Bose is Mishe's voice in the house
 and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with
 `netaudio send` while `~/.config/goluboytooth/link-status` says `connected`. While the speaker
-sink is absent the hub either has no UDP receiver (if the bridge started without a sink:
-`ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
+sink is absent the hub either has no UDP receiver (if the bridge has had no speaker sink since it
+started: `ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
 unreachable or route not ready (no reply within 5s)`), or the receiver is still bound from
 before the drop and answers NOT-READY (`netaudio send` exits 1 at once with `netaudio: route
 not ready (speaker link is not connected or its status is stale)`). On 2026-12-25 21:25Z the
@@ -96,7 +96,7 @@ the last 30 seconds), `cat ~/.config/goluboytooth/stream-status` (must be under 
 goluboytooth-audio.service`, `ss -lunp | grep ':47990'` (with the speaker connected the audio
 service must be listening on UDP 47990 and an empty result means a stalled audio service even
 when the unit is active and the status files are fresh; with no speaker sink the port may be
-empty because the bridge started without a sink, or still bound because the receiver was
+empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 21:25Z the speaker was
 not connected: `link-status` rewritten 21:25:18Z `not-connected`; `stream-status` written
