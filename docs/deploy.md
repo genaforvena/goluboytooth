@@ -50,8 +50,7 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  05:50Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy
-  check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
+  06:25Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
   history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
   gaps the journal shows (see the README's State paragraph and [the baseline
   report](baseline-report.md)).
@@ -75,11 +74,15 @@ This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mo
 `goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
 not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
 
-`gbt-audio` takes no arguments: any argument (including `--help` or a mistyped option) prints
+`gbt-audio --help` prints
 `usage: gbt-audio (takes no arguments; runs the hub audio bridge)` and exits 3 before touching
 PipeWire, the capture FIFO or the status files, so a probe cannot start a second bridge beside
 `goluboytooth-audio.service`; for a one-shot status read use
-`goluboytooth --once DEVICES.json [STATUS_FILE]` above.
+`goluboytooth --once DEVICES.json [STATUS_FILE]` above. Running `gbt-audio` with no arguments
+does start a bridge: it opens the capture FIFO, writes the status files under the same paths and
+restores the same card profile as the service, so it competes with the running bridge (observed
+2026-12-25: a 3-second probe replaced the service's idle capture waiter and deleted its pidfile,
+printing its own restore failure); use the service or the tests, not a bare manual start.
 
 `gbt-audio` runs as it was installed: after updating the repository, re-run `install-hub.sh` and
 restart the audio unit (`systemctl --user restart goluboytooth-audio.service`) so a fixed bridge
