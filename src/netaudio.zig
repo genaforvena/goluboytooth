@@ -1201,6 +1201,13 @@ pub fn runSend(io: Io, host: []const u8, port: u16, in: *Io.Reader, stderr: *Io.
     return 0;
 }
 
+/// Resolve a `netaudio receive` ADDR: numeric IPv4/IPv6 (with an optional IPv6 scope).
+/// Null when the text is neither, so a bad ADDR prints usage like a bad PORT.
+pub fn receiveAddress(io: Io, text: []const u8, port: u16) ?Io.net.IpAddress {
+    if (Io.net.IpAddress.parse(text, port)) |addr| return addr else |_| {}
+    return Io.net.IpAddress.resolve(io, text, port) catch return null;
+}
+
 pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [512]u8 = undefined;
@@ -1255,7 +1262,11 @@ pub fn main(init: std.process.Init) !u8 {
             try stdout.interface.flush();
             return 3;
         };
-        const addr = Io.net.IpAddress.parse(args[2], port) catch try Io.net.IpAddress.resolve(init.io, args[2], port);
+        const addr = receiveAddress(init.io, args[2], port) orelse {
+            try stdout.interface.writeAll(usage);
+            try stdout.interface.flush();
+            return 3;
+        };
         var status: LinkStatus = .{ .io = init.io, .path = args[4] };
         const storage = try init.arena.allocator().alloc(u8, buffer_s * sample_rate * channels * 2);
         var bridge: Bridge = .init(storage);
@@ -2547,6 +2558,16 @@ test "sender command rejects input that is not whole stereo frames with one line
     const rc = try runSend(io, "127.0.0.1", addr.getPort(), &reader, &err, 500, 25);
     try std.testing.expectEqual(@as(u8, 1), rc);
     try std.testing.expectEqualStrings(send_input_error, err.buffered());
+}
+
+test "receiver address accepts numeric addresses and refuses names" {
+    const io = std.testing.io;
+    const v4 = receiveAddress(io, "127.0.0.1", 47992) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(v4.eql(&Io.net.IpAddress{ .ip4 = .loopback(47992) }));
+    const v6 = receiveAddress(io, "::1", 47992) orelse return error.TestUnexpectedResult;
+    try std.testing.expect(v6.eql(&Io.net.IpAddress{ .ip6 = .loopback(47992) }));
+    try std.testing.expect(receiveAddress(io, "localhost", 47992) == null);
+    try std.testing.expect(receiveAddress(io, "not an address", 47992) == null);
 }
 
 test "bounded receive times out on silence and receives a datagram" {
