@@ -49,9 +49,9 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-25 22:21Z:
-  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 22:21:50Z
-  `not-connected`; `stream-status` written 22:21:53Z with `link:"not-connected"`,
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-25 23:10Z:
+  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 23:09:56Z
+  `not-connected`; `stream-status` written 23:09:59Z with `link:"not-connected"`,
   `speaker_sink:null`, `stream_sink:"544745"`, `linked:false`, `flowing:false`, `volume:null`,
   `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
@@ -137,7 +137,7 @@ configured speaker's address. If the bridge starts while the sink is absent it p
 `error:"no_speaker_sink"` and sleeps 2 seconds, so nothing answers on UDP 47990 and `netaudio
 send` fails after its 5-second probe with `netaudio: hub unreachable or route not ready (no
 reply within 5s)` even though `goluboytooth-audio.service` is active. If the sink disappears
-while the receiver is already running (observed 2026-12-25 21:10Z–22:21Z), the receiver stays
+while the receiver is already running (observed 2026-12-25 21:10Z–23:10Z), the receiver stays
 bound and answers NOT-READY, so `netaudio send` fails at once (0.01 s) with `netaudio: route
 not ready (speaker link is not connected or its status is stale)`; `stream-status` still shows
 `error:"no_speaker_sink"`, `linked:false`, `flowing:false`. Once the sink exists it plays only
@@ -431,8 +431,9 @@ receiver was already bound, or after 5 seconds when no receiver is listening).
    within 30 seconds and `cat ~/.config/goluboytooth/link-status` must say `connected`. Confirm
    `pactl get-default-sink` is unchanged. The status file is only the connect loop's last pass: it
    stays `connected` while the loop is stuck, so also check that its modification time is recent
-   (the loop rewrites it every pass), that the loop process is alive, and that `bluetoothctl info`
-   still shows the speaker connected.
+   (the loop rewrites it every pass), that the loop process is alive, and that `bluetoothctl info ADDR`
+   (with the speaker's address from `~/.config/goluboytooth/devices.json`) still shows the speaker
+   connected.
 2. Play a short sound from another computer with the sender; sound must come from the speaker and
    not from the hub's default output.
 3. Speaker power-cycle (row 2.6): switch the speaker off, wait for `UNKNOWN (unreachable)`, switch

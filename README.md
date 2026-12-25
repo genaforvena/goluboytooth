@@ -7,7 +7,7 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-25 22:21Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-25 23:10Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z, the connect loop logging `speaker: UNKNOWN (unreachable)`
 from 14:51:59Z). At the 21:10Z drop the kernel logged `Bluetooth: hci0: SCO packet for unknown
@@ -15,7 +15,8 @@ connection handle 2/3` and bluetoothd logged a `Hands-Free Voice gateway` discon
 (21:10:08Z), the bridge logged `audio: speaker sink lost; waiting for it to return` (21:10:09Z)
 and `audio: capture profile restore failed; profile unreadable, not retrying` (21:10:14Z), and
 the connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z. `link-status` says
-`not-connected`, `bluetoothctl info` says `Connected: no` (paired and bonded), and
+`not-connected`, `bluetoothctl info "$(jq -r .speaker.address ~/.config/goluboytooth/devices.json)"` says
+`Connected: no` (paired and bonded), and
 `stream-status` stays fresh with `link:"not-connected"`, `speaker_sink:null`, `linked:false`,
 `flowing:false`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`
 and the stream on the default S/PDIF sink (`544745`). The Bose is Mishe's voice in the house
@@ -77,7 +78,8 @@ exercise (row 4.7).
 
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
-`bluetoothctl info` shows whether it is connected right now, but not how long it has been up. The
+`bluetoothctl info "$(jq -r .speaker.address ~/.config/goluboytooth/devices.json)"` shows whether the speaker is
+connected right now, but not how long it has been up. The
 connect loop's journal is the one exception. It printed `UNKNOWN (unreachable)` at 2026-12-18
 21:11Z and `connected` again at 21:14Z (3 minutes), again `UNKNOWN (unreachable)` at 2026-12-19
 09:33Z with `connected` 16 s later, and again `UNKNOWN (unreachable)` at 2026-12-19 21:36Z with
@@ -98,9 +100,10 @@ service must be listening on UDP 47990 and an empty result means a stalled audio
 when the unit is active and the status files are fresh; with no speaker sink the port may be
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
-(unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 22:21Z the speaker was
-not connected: `link-status` rewritten 22:21:50Z `not-connected`; `stream-status` written
-22:21:53Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+(unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-25 23:10Z the speaker was
+not connected: `link-status` rewritten 23:09:56Z `not-connected`; `stream-status` written
+23:09:59Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:"544745"`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`,
 `capture_error:null`, `capture_rms:null`; both units active (connect loop `goluboytooth.service`
@@ -108,7 +111,7 @@ MainPID 2407633 since 2026-12-24 16:27:33Z, audio `goluboytooth-audio.service` M
 since 2026-12-25 17:37:22Z, NRestarts=0); `ss -lunp | grep ':47990'` showed `netaudio` pid
 3498441 listening on `0.0.0.0:47990`; default sink unchanged (the S/PDIF output);
 `bluetoothctl info` showed the speaker paired and bonded, `Connected: no`; persisted volume 40;
-`netaudio send 127.0.0.1 47990` exited 1 in 0.01 s with `netaudio: route not ready (speaker
+`netaudio send 127.0.0.1 47990` exited 1 at once with `netaudio: route not ready (speaker
 link is not connected or its status is stale)`. The connect loop's history since the capture
 stopped at 2026-12-17 07:16Z is mostly UNKNOWN; the journal shows the link gaps listed above.
 Earlier checks are in git history: at 20:49Z the speaker was connected (`linked:true`,
