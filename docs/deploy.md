@@ -49,29 +49,40 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  20:49Z: speaker connected, `link-status` rewritten 20:49:28Z `connected`, `stream-status`
-  written 20:49:29Z, linked and flowing at volume 40 on speaker sink 2441010,
-  `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on UDP 47990,
-  both units active, default sink unchanged, battery 90%). An earlier check at 20:39Z was the
-  same idle state on speaker sink 2436520 (battery 90%).
-  An earlier check at 2026-12-25 15:57Z caught a capture listener attached
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-25 21:25Z:
+  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 21:25:18Z
+  `not-connected`; `stream-status` written 21:25:20Z with `link:"not-connected"`,
+  `speaker_sink:null`, `stream_sink:"544745"`, `linked:false`, `flowing:false`, `volume:null`,
+  `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
+  `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
+  16:27:33Z, audio MainPID 3498396 since 2026-12-25 17:37:22Z, NRestarts=0); `netaudio` pid
+  3498441 still listening on UDP 47990; default sink unchanged; speaker paired and bonded,
+  `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 0.01 s
+  with `netaudio: route not ready (speaker link is not connected or its status is stale)`. The
+  connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z; the kernel logged
+  `Bluetooth: hci0: SCO packet for unknown connection handle 2/3` and bluetoothd logged a
+  `Hands-Free Voice gateway` disconnect at 21:10:08Z; the bridge logged `audio: speaker sink
+  lost; waiting for it to return` at 21:10:09Z and `audio: capture profile restore failed;
+  profile unreadable, not retrying` at 21:10:14Z.
+  Earlier checks: at 20:49Z the speaker was connected (`link-status` rewritten 20:49:28Z
+  `connected`, `stream-status` written 20:49:29Z, linked and flowing at volume 40 on speaker
+  sink 2441010, `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on
+  UDP 47990, both units active, default sink unchanged, battery 90%); at 20:39Z the same idle
+  state on speaker sink 2436520 (battery 90%); at 15:57Z a capture listener was attached
   (`card_profile:"headset-head-unit-cvsd"`, capture flowing, RMS 85, nonzero 98%, speaker sink
-  2338500); the listener closed at 15:59:07Z and the stream relinked at volume 40%. Since the
-  14:14Z reconnect the bridge journal shows 49 `capture profile headset-head-unit-cvsd selected`
-  lines and 45 `capture profile restored to a2dp-sink` lines (14:14:20Z–20:37:11Z), each close
-  relinking the stream at volume 40%; the sessions in the hour to 20:37Z ran 19:36:56Z–19:41:31Z,
-  19:51:31Z–19:52:36Z, 20:02:36Z–20:03:49Z, 20:13:48Z–20:14:53Z, 20:24:54Z–20:26:06Z and
-  20:36:06Z–20:37:11Z. (Two further profile selections/restores at 20:47:11Z–20:47:44Z and
-  20:47:47Z–20:48:45Z came from an accidental manual `packaging/gbt-audio.sh` start during a docs
-  check, not a real capture listener; it was killed and the service units were unaffected.)
-  It had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z
-  (23h22m), then reconnected with a 9-second sink-loss blip at 14:14:40Z; the 08:15Z check saw it
-  unreachable, and the last healthy check before that was 2026-12-24 14:30Z (capture flowing on
-  `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
-  history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
-  gaps the journal shows (see the README's State paragraph and [the baseline
-  report](baseline-report.md)).
+  2338500).
+  Since the 14:14Z reconnect the bridge journal shows 54 `capture profile
+  headset-head-unit-cvsd selected` lines (14:22:01Z–21:09:57Z) and 49 `capture profile
+  restored to a2dp-sink` lines (14:14:20Z–20:59:57Z), each close relinking the stream at volume
+  40%. The 54th selection at 21:09:57Z was not restored because the link dropped during capture
+  at 21:10:08Z. Recent real sessions ran 20:58:45Z–20:58:50Z and 20:58:52Z–20:59:57Z. The two
+  pairs at 20:47:11Z–20:47:44Z and 20:47:47Z–20:48:45Z came from an accidental manual
+  `packaging/gbt-audio.sh` start during a docs check, not a real capture listener; it was
+  killed and the service units were unaffected. Earlier sessions are in git history.
+  The link had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m),
+  then connected from 14:14:49Z to 21:10:08Z. Its history since the capture stopped at
+  2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
+  State paragraph and [the baseline report](baseline-report.md)).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
   DEVICES.json [STATUS_FILE]` runs one pass (observe, and connect if wanted and not connected),
   prints `speaker: <state>` to stdout, writes `STATUS_FILE` when given, and exits 0. If
@@ -120,14 +131,19 @@ journalctl --user -u goluboytooth -f
 ```
 
 The first service keeps the speaker connected and rewrites `~/.config/goluboytooth/link-status`
-with `connected` or `not-connected` on every pass. The audio service binds UDP 47990 only while
-it finds the BlueZ speaker sink matching the configured speaker's address; while the sink is
-absent it publishes `error:"no_speaker_sink"` and sleeps 2 seconds, so nothing answers on UDP
-47990 and `netaudio send` fails after its 5-second probe with `netaudio: hub unreachable or
-route not ready (no reply within 5s)` even though `goluboytooth-audio.service` is active. Once
-the sink exists it plays only to that sink; while the status is not `connected` (or is older
-than 30 seconds, so a dead connect loop fails closed), received audio waits in the 5-second ring
-buffer. Both units have `Restart=always`, so killing either process is harmless.
+with `connected` or `not-connected` on every pass. The audio service starts the UDP receiver
+(`netaudio receive 0.0.0.0 47990`) only while it finds the BlueZ speaker sink matching the
+configured speaker's address. If the bridge starts while the sink is absent it publishes
+`error:"no_speaker_sink"` and sleeps 2 seconds, so nothing answers on UDP 47990 and `netaudio
+send` fails after its 5-second probe with `netaudio: hub unreachable or route not ready (no
+reply within 5s)` even though `goluboytooth-audio.service` is active. If the sink disappears
+while the receiver is already running (observed 2026-12-25 21:10Z–21:25Z), the receiver stays
+bound and answers NOT-READY, so `netaudio send` fails at once (0.01 s) with `netaudio: route
+not ready (speaker link is not connected or its status is stale)`; `stream-status` still shows
+`error:"no_speaker_sink"`, `linked:false`, `flowing:false`. Once the sink exists it plays only
+to that sink; while the status is not `connected` (or is older than 30 seconds, so a dead
+connect loop fails closed), received audio waits in the 5-second ring buffer. Both units have
+`Restart=always`, so killing either process is harmless.
 The desired volume lives in `~/.config/goluboytooth/volume` (one integer 0..100; default 60
 when missing or malformed). `netaudio volume` prints the current setting and
 `netaudio volume 35` atomically replaces it without restarting the bridge; the next stream start
