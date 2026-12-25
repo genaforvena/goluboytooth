@@ -1238,6 +1238,7 @@ pub fn main(init: std.process.Init) !u8 {
         const port: u16 = if (args.len == 4)
             std.fmt.parseInt(u16, args[3], 10) catch {
                 try stdout.interface.writeAll(usage);
+                try stdout.interface.flush();
                 return 3;
             }
         else
@@ -1251,6 +1252,7 @@ pub fn main(init: std.process.Init) !u8 {
     if (args.len == 5 and std.mem.eql(u8, args[1], "receive")) {
         const port: u16 = std.fmt.parseInt(u16, args[3], 10) catch {
             try stdout.interface.writeAll(usage);
+            try stdout.interface.flush();
             return 3;
         };
         const addr = Io.net.IpAddress.parse(args[2], port) catch try Io.net.IpAddress.resolve(init.io, args[2], port);
