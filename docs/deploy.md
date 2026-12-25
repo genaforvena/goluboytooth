@@ -50,24 +50,22 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  20:39Z: speaker connected, `link-status` rewritten 20:39:08Z `connected`, `stream-status`
-  written 20:39:07Z, linked and flowing at volume 40 on speaker sink 2436520,
+  20:49Z: speaker connected, `link-status` rewritten 20:49:28Z `connected`, `stream-status`
+  written 20:49:29Z, linked and flowing at volume 40 on speaker sink 2441010,
   `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on UDP 47990,
-  both units active, default sink unchanged, battery 90%). The previous check at 20:29Z was the
-  same idle state on speaker sink 2432656 (battery 100%); the one at 19:31Z was the same on
-  speaker sink 2412108; the one at 18:59Z was the same on speaker sink 2400103; the one at
-  17:41Z was the same on speaker sink 2372222.
+  both units active, default sink unchanged, battery 90%). An earlier check at 20:39Z was the
+  same idle state on speaker sink 2436520 (battery 90%).
   An earlier check at 2026-12-25 15:57Z caught a capture listener attached
   (`card_profile:"headset-head-unit-cvsd"`, capture flowing, RMS 85, nonzero 98%, speaker sink
   2338500); the listener closed at 15:59:07Z and the stream relinked at volume 40%. Since the
   14:14Z reconnect the bridge journal shows 49 `capture profile headset-head-unit-cvsd selected`
   lines and 45 `capture profile restored to a2dp-sink` lines (14:14:20Z–20:37:11Z), each close
-  relinking the stream at volume 40%; the sessions in the last hour ran 19:36:56Z–19:41:31Z,
+  relinking the stream at volume 40%; the sessions in the hour to 20:37Z ran 19:36:56Z–19:41:31Z,
   19:51:31Z–19:52:36Z, 20:02:36Z–20:03:49Z, 20:13:48Z–20:14:53Z, 20:24:54Z–20:26:06Z and
-  20:36:06Z–20:37:11Z. It had
-  been
-  unreachable from 2026-12-24
-  14:51:48Z to 2026-12-25 14:14:19Z
+  20:36:06Z–20:37:11Z. (Two further profile selections/restores at 20:47:11Z–20:47:44Z and
+  20:47:47Z–20:48:45Z came from an accidental manual `packaging/gbt-audio.sh` start during a docs
+  check, not a real capture listener; it was killed and the service units were unaffected.)
+  It had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z
   (23h22m), then reconnected with a 9-second sink-loss blip at 14:14:40Z; the 08:15Z check saw it
   unreachable, and the last healthy check before that was 2026-12-24 14:30Z (capture flowing on
   `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
