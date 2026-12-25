@@ -7,7 +7,7 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-25 21:25Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-25 22:21Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z, the connect loop logging `speaker: UNKNOWN (unreachable)`
 from 14:51:59Z). At the 21:10Z drop the kernel logged `Bluetooth: hci0: SCO packet for unknown
@@ -25,7 +25,7 @@ sink is absent the hub either has no UDP receiver (if the bridge has had no spea
 started: `ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
 unreachable or route not ready (no reply within 5s)`), or the receiver is still bound from
 before the drop and answers NOT-READY (`netaudio send` exits 1 at once with `netaudio: route
-not ready (speaker link is not connected or its status is stale)`). On 2026-12-25 21:25Z the
+not ready (speaker link is not connected or its status is stale)`). On 2026-12-25 22:21Z the
 second case held: `netaudio` pid 3498441 was listening on `0.0.0.0:47990` and `netaudio send
 127.0.0.1 47990` printed the route-not-ready line and exited 1 in 0.01 s. The unit stays active
 and `stream-status` stays fresh with `error:"no_speaker_sink"`. The capture listener attaches in
@@ -98,9 +98,9 @@ service must be listening on UDP 47990 and an empty result means a stalled audio
 when the unit is active and the status files are fresh; with no speaker sink the port may be
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
-(unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 21:25Z the speaker was
-not connected: `link-status` rewritten 21:25:18Z `not-connected`; `stream-status` written
-21:25:20Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+(unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 22:21Z the speaker was
+not connected: `link-status` rewritten 22:21:50Z `not-connected`; `stream-status` written
+22:21:53Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:"544745"`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`,
 `capture_error:null`, `capture_rms:null`; both units active (connect loop `goluboytooth.service`
