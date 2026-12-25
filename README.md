@@ -66,9 +66,11 @@ Live checks are a snapshot, not a durable fact. To do one:
 the last 30 seconds), `cat ~/.config/goluboytooth/stream-status` (must be under 30 seconds old;
 `linked` and `flowing` true cover playback, `capture_flowing`, `capture_rms` and
 `capture_nonzero_share` cover capture), `systemctl --user is-active goluboytooth.service
-goluboytooth-audio.service`, `ss -lunp | grep ':47990'` (the audio service must be listening on
-UDP 47990; it binds only while it sees the speaker sink, so an empty result means a stalled
-audio service even when the unit is active and the status files are fresh), `pactl get-default-sink`
+goluboytooth-audio.service`, `ss -lunp | grep ':47990'` (the audio service listens on UDP 47990
+only while it sees the speaker sink, so with the speaker connected the service must be listening
+and an empty result means a stalled audio service even when the unit is active and the status
+files are fresh; with no speaker sink the empty result is expected and matches
+`error:"no_speaker_sink"`), `pactl get-default-sink`
 (must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 03:35Z the
 speaker was still unreachable and the listener was missing: `link-status` rewritten 03:35:28Z
 `not-connected`; `stream-status` written 03:35:32Z with `link:"not-connected"`,
