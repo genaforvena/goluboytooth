@@ -16,11 +16,16 @@ plant) speaks and acknowledges through the gbt hub with `netaudio send` while
 `~/.config/goluboytooth/link-status` says `connected`. While the speaker sink is absent the
 audio service does not bind UDP 47990 (`ss -lunp | grep ':47990'` is empty), so `netaudio send`
 times out with `netaudio: hub unreachable or route not ready (no reply within 5s)`; the unit
-still reports active and `stream-status` stays fresh with `error:"no_speaker_sink"`. The card is
-currently on `a2dp-sink` with no capture listener: `audio_listener.py` (a tauftauf plant
-process) opens and closes `~/.config/goluboytooth/capture.fifo` in short sessions, and the
-bridge switches the card to `headset-head-unit-cvsd` only while one is attached, restoring
-`a2dp-sink` and relinking when it closes (last close logged 15:09:27Z). **Milestone 1** is the
+still reports active and `stream-status` stays fresh with `error:"no_speaker_sink"`. The capture
+listener attaches in short sessions: `audio_listener.py` (a tauftauf plant process) opens and
+closes `~/.config/goluboytooth/capture.fifo`, the bridge switches the card to
+`headset-head-unit-cvsd` while one is attached, and restores `a2dp-sink` and relinks when it
+closes. On 2026-12-25 the bridge journal shows `capture profile headset-head-unit-cvsd selected`
+at 15:19:28Z, 15:30:48Z, 15:33:03Z, 15:44:09Z and 15:56:10Z, and `capture listener
+disconnected; restoring playback profile` followed by `capture profile restored to a2dp-sink`
+at 15:20:47Z, 15:34:08Z and 15:46:09Z, each close relinking the stream at volume 40%. The
+15:57Z check caught one listener attached (`card_profile:"headset-head-unit-cvsd"`). For the
+current state read `card_profile` and `capture_flowing` in `stream-status`. **Milestone 1** is the
 Bose as both Mishe's mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `verified`,
 while the capture path is proven by no-radio tests; live HFP speech on this host was heard on
 2026-12-21 through `headset-head-unit-cvsd` (capture RMS
@@ -78,19 +83,21 @@ only while it sees the speaker sink, so with the speaker connected the service m
 and an empty result means a stalled audio service even when the unit is active and the status
 files are fresh; with no speaker sink the empty result is expected and matches
 `error:"no_speaker_sink"`), `pactl get-default-sink`
-(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 15:18Z the
-speaker was connected: `link-status` rewritten 15:18Z `connected`; `stream-status` written
-15:18:30Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
-`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2322197`, `a2dp_sink_available:true`,
-`card_profile:"a2dp-sink"`, `capture_flowing:false`, `capture_rms:null` (no listener attached);
-both units active (loop MainPID 2407633 since 2026-12-24 16:27:33Z, audio MainPID 2484624 since
-16:37:38Z); `ss -lunp | grep ':47990'` showed `netaudio` pid 388261 listening on
-`0.0.0.0:47990`; `netaudio send 127.0.0.1 47990 </dev/null` exited 0; default sink unchanged
-(the S/PDIF output); `bluetoothctl info` showed the speaker paired, bonded and `Connected: yes`,
-battery 100%; persisted volume 40. The 14:33Z check had capture flowing on
-`headset-head-unit-cvsd` (`capture_rms:150`, `capture_nonzero_share:100`, speaker sink
-`2308567`); the bridge journal shows listeners opening and closing the FIFO after that (last
-close 15:09:27Z, profile restored to `a2dp-sink` and stream relinked at volume 40%).
+(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 15:57Z the
+speaker was connected: `link-status` rewritten 15:57:31Z `connected`; `stream-status` written
+15:57:33Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
+`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2338500`, `a2dp_sink_available:true`,
+`card_profile:"headset-head-unit-cvsd"`, `capture_flowing:true`, `capture_rms:85`,
+`capture_nonzero_share:98` (capture listener attached); both units active (loop MainPID
+2407633 since 2026-12-24 16:27:33Z, audio MainPID 2484624 since 16:37:38Z, NRestarts=0);
+`ss -lunp | grep ':47990'` showed `netaudio` pid 388261 listening on `0.0.0.0:47990`;
+`netaudio send 127.0.0.1 47990 </dev/null` exited 0; default sink unchanged (the S/PDIF
+output); `bluetoothctl info` showed the speaker paired, bonded and `Connected: yes`, battery
+100%; persisted volume 40. The 15:18Z check had no listener attached (`card_profile:"a2dp-sink"`,
+`capture_flowing:false`, speaker sink 2322197); the bridge journal since then shows listeners
+attaching and closing in short sessions: opened 15:19:28Z, closed 15:20:47Z, opened 15:30:48Z,
+reopened 15:33:03Z, closed 15:34:08Z, opened 15:44:09Z, closed 15:46:09Z, opened 15:56:10Z, each
+close restoring `a2dp-sink` and relinking at volume 40%.
 The previous check, at 2026-12-25 08:15Z, was while the speaker was unreachable:
 `link-status` `not-connected`; `stream-status` `error:"no_speaker_sink"`, `speaker_sink:null`,
 `card_profile:null`; both units active; `ss -lunp | grep ':47990'` empty; `netaudio send`

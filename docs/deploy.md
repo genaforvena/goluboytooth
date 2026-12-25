@@ -50,10 +50,11 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  15:18Z: speaker connected, `link-status` `connected`, `stream-status` linked and flowing at
-  volume 40 on speaker sink 2322197 with `card_profile:"a2dp-sink"` and capture idle (no
-  listener attached), `netaudio` listening on UDP 47990, both units active, default sink
-  unchanged). It had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z
+  15:57Z: speaker connected, `link-status` `connected`, `stream-status` linked and flowing at
+  volume 40 on speaker sink 2338500 with `card_profile:"headset-head-unit-cvsd"` and capture
+  flowing (RMS 85, nonzero 98%, listener attached since 15:56:10Z), `netaudio` listening on UDP
+  47990, both units active, default sink unchanged). It had been unreachable from 2026-12-24
+  14:51:48Z to 2026-12-25 14:14:19Z
   (23h22m), then reconnected with a 9-second sink-loss blip at 14:14:40Z; the 08:15Z check saw it
   unreachable, and the last healthy check before that was 2026-12-24 14:30Z (capture flowing on
   `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
