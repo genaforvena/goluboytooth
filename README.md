@@ -20,13 +20,13 @@ still reports active and `stream-status` stays fresh with `error:"no_speaker_sin
 listener attaches in short sessions: `audio_listener.py` (a tauftauf plant process) opens and
 closes `~/.config/goluboytooth/capture.fifo`, the bridge switches the card to
 `headset-head-unit-cvsd` while one is attached, and restores `a2dp-sink` and relinks when it
-closes. Since the 14:14Z reconnect the bridge journal shows 32 `capture profile
-headset-head-unit-cvsd selected` lines and 30 `capture profile restored to a2dp-sink` lines
-(14:22:01Z–17:32:45Z), each close relinking the stream at volume 40%. The 15:57Z check caught
-one listener attached (`card_profile:"headset-head-unit-cvsd"`, `capture_flowing:true`,
-RMS 85, nonzero 98%); it closed at 15:59:07Z. Later sessions opened at 16:57:00Z and 16:57:25Z
-(closed 16:58:48Z), 17:08:49Z (closed 17:10:00Z), 17:20:01Z (closed 17:21:06Z) and 17:31:06Z
-(closed 17:32:45Z). At 17:41Z no listener was attached (`card_profile:"a2dp-sink"`,
+closes. Since the 14:14Z reconnect the bridge journal shows 40 `capture profile
+headset-head-unit-cvsd selected` lines and 36 `capture profile restored to a2dp-sink` lines
+(14:14:20Z–18:52:30Z), each close relinking the stream at volume 40%. After the 17:41Z check the
+listener opened at 17:42:46Z (closed 17:45:15Z) and at 17:51:30Z; that session stayed attached
+through the 18:00Z–18:02Z re-applications of the capture profile and closed at 18:05:01Z, and
+further sessions ran 18:15:01Z–18:16:13Z, 18:26:13Z–18:27:18Z, 18:37:18Z–18:38:30Z and
+18:48:30Z–18:52:30Z. At 18:59Z no listener was attached (`card_profile:"a2dp-sink"`,
 `capture_flowing:false`). For the current state read `card_profile` and `capture_flowing` in
 `stream-status`. **Milestone 1** is the Bose as both Mishe's mouth and ears: row 4.5 in
 [Acceptance](docs/acceptance.md) is `verified`,
@@ -86,16 +86,19 @@ only while it sees the speaker sink, so with the speaker connected the service m
 and an empty result means a stalled audio service even when the unit is active and the status
 files are fresh; with no speaker sink the empty result is expected and matches
 `error:"no_speaker_sink"`), `pactl get-default-sink`
-(unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 17:41Z the
-speaker was connected: `link-status` rewritten 17:41:10Z `connected`; `stream-status` written
-17:41:12Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
-`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2372222`, `a2dp_sink_available:true`,
+`(unchanged) and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 18:59Z the
+speaker was connected: `link-status` rewritten 18:59:06Z `connected`; `stream-status` written
+18:59:07Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
+`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2400103`, `a2dp_sink_available:true`,
 `card_profile:"a2dp-sink"`, `capture_flowing:false`, `capture_error:null`,
-`capture_rms:null`; both units active (loop MainPID 2407633 since 2026-12-24 16:27:33Z,
-audio MainPID 3498396 since 2026-12-25 17:37:22Z, NRestarts=0); `ss -lunp | grep ':47990'` showed
-`netaudio` pid 3498441 listening on `0.0.0.0:47990`; `netaudio send 127.0.0.1 47990 </dev/null`
-exited 0; default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker
-paired, bonded and `Connected: yes`, battery 100%; persisted volume 40. The previous check, at
+`capture_rms:null`; both units active (connect loop `goluboytooth.service` MainPID 2407633
+since 2026-12-24 16:27:33Z, audio `goluboytooth-audio.service` MainPID 3498396 since
+2026-12-25 17:37:22Z, NRestarts=0); `ss -lunp | grep ':47990'` showed `netaudio` pid
+3498441 listening on `0.0.0.0:47990`; default sink unchanged (the S/PDIF output);
+`bluetoothctl info` showed the speaker paired, bonded and `Connected: yes`, battery 90%;
+persisted volume 40. The previous check, at 2026-12-25 17:41Z, was the same idle state on
+speaker sink 2372222 (`link-status` rewritten 17:41:10Z, `stream-status` written 17:41:12Z;
+`netaudio send 127.0.0.1 47990 </dev/null` exited 0, battery 100%). An earlier check, at
 2026-12-25 17:28Z, was the same idle state on speaker sink 2368191
 (`link-status` rewritten 17:28:09Z, `stream-status` written 17:28:13Z). An earlier check, at
 2026-12-25 15:57Z, caught a capture listener attached: `stream-status` written 15:57:33Z with
