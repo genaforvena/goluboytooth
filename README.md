@@ -7,15 +7,20 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is currently off or unreachable (`link-status` says `not-connected`,
-`bluetoothctl info` says `Connected: no`): it dropped at 2026-12-24 14:51:48Z and the connect
-loop has logged `speaker: UNKNOWN (unreachable)` since 14:51:59Z. While the speaker sink is
-absent the audio service does not bind UDP 47990 (`ss -lunp | grep ':47990'` is empty), so
-`netaudio send` times out with `netaudio: hub unreachable or route not ready (no reply within
-5s)`; the unit still reports active and `stream-status` stays fresh with
-`error:"no_speaker_sink"`. When connected, the Bose is Mishe's voice in the house and Mishe's
-`speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with `netaudio send`
-while `~/.config/goluboytooth/link-status` says `connected`. **Milestone 1** is the Bose as both Mishe's
+**State:** the speaker is connected and playing. It was unreachable from 2026-12-24 14:51:48Z
+(the connect loop logged `speaker: UNKNOWN (unreachable)` from 14:51:59Z) until
+2026-12-25 14:14:19Z, a 23h22m gap; after a 9-second sink-loss blip
+(14:14:40Z `audio: speaker sink lost; waiting for it to return`, 14:14:49Z relinked) the link
+has been stable. The Bose is Mishe's voice in the house and Mishe's `speaker` role (tauftauf
+plant) speaks and acknowledges through the gbt hub with `netaudio send` while
+`~/.config/goluboytooth/link-status` says `connected`. While the speaker sink is absent the
+audio service does not bind UDP 47990 (`ss -lunp | grep ':47990'` is empty), so `netaudio send`
+times out with `netaudio: hub unreachable or route not ready (no reply within 5s)`; the unit
+still reports active and `stream-status` stays fresh with `error:"no_speaker_sink"`. A capture
+listener (`audio_listener.py` from the tauftauf plant) is attached to
+`~/.config/goluboytooth/capture.fifo` since 14:23:39Z, so the card sits on
+`headset-head-unit-cvsd` and playback drains to the HFP sink until it closes; the bridge
+restores `a2dp-sink` and relinks when it does. **Milestone 1** is the Bose as both Mishe's
 mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `verified`, while the capture path
 is proven by no-radio tests; live HFP speech on this host was heard on 2026-12-21 through
 `headset-head-unit-cvsd` (capture RMS
@@ -60,7 +65,9 @@ connect loop's journal is the one exception. It printed `UNKNOWN (unreachable)` 
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
 21:41:12Z). Since then it shows shorter gaps, each followed by `connected`: 2026-12-21 10:37Z
 (9 s), 10:50Z (10 s), 10:50:51Z (10 s), 10:51:48Z (15 s), 10:53Z (the loop was restarted at
-10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), and 2026-12-22 05:40:14Z (9 s).
+10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), 2026-12-22 05:40:14Z (9 s), and the long one
+from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m).
+
 Live checks are a snapshot, not a durable fact. To do one:
 `cat ~/.config/goluboytooth/link-status` (must say `connected` and have been rewritten within
 the last 30 seconds), `cat ~/.config/goluboytooth/stream-status` (must be under 30 seconds old;
@@ -71,28 +78,33 @@ only while it sees the speaker sink, so with the speaker connected the service m
 and an empty result means a stalled audio service even when the unit is active and the status
 files are fresh; with no speaker sink the empty result is expected and matches
 `error:"no_speaker_sink"`), `pactl get-default-sink`
-(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 08:15Z the
-speaker was still unreachable: `link-status` rewritten 08:14:25Z `not-connected`;
-`stream-status` written 08:14:29Z with `link:"not-connected"`, `link_fresh:true`,
-`linked:false`, `flowing:false`, `error:"no_speaker_sink"`, `speaker_sink:null`,
-`card_profile:null`; both units active; `ss -lunp | grep ':47990'` empty (expected with no
-speaker sink); `netaudio send 127.0.0.1 47990` exited 1 after 5 s with the unreachable line;
-default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker paired and
-bonded with `Connected: no`. The audio service (MainPID 2484624, started at 2026-12-24
-16:37:38Z) is waiting for the speaker sink, with a capture waiter blocked on `capture.fifo`.
-Earlier unreachable checks (06:25Z, 05:50Z, 03:35Z, 17:31Z) were the same and are in git
-history. The last healthy check
-was 2026-12-24 14:30Z: `link-status` rewritten 14:30:18Z `connected`; `stream-status` written
-14:30:22Z with `linked:true`, `flowing:true`, `volume:40`, `error:null`,
+(must be unchanged), and `bluetoothctl info` (`Connected: yes`). At 2026-12-25 14:33Z the
+speaker was connected: `link-status` rewritten 14:33Z `connected`; `stream-status` written
+14:33:05Z with `link:"connected"`, `link_fresh:true`, `linked:true`, `flowing:true`,
+`volume:40`, `error:null`, `speaker_sink`/`stream_sink` `2308567`, `a2dp_sink_available:true`,
+`card_profile:"headset-head-unit-cvsd"`, `capture_flowing:true`, `capture_rms:150`,
+`capture_nonzero_share:100`; both units active (loop MainPID 2407633 since 2026-12-24
+16:27:33Z, audio MainPID 2484624 since 16:37:38Z); `ss -lunp | grep ':47990'` showed
+`netaudio` pid 388261 listening on `0.0.0.0:47990`; `netaudio send 127.0.0.1 47990 </dev/null`
+exited 0; default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker
+paired, bonded and `Connected: yes`, battery 100%; persisted volume 40. The 14:30–14:33Z journal
+shows capture profile `headset-head-unit-cvsd` selected at 14:30:50Z and relinked to the speaker
+sink at volume 40% each time a listener opened or closed.
+The previous check, at 2026-12-25 08:15Z, was while the speaker was unreachable:
+`link-status` `not-connected`; `stream-status` `error:"no_speaker_sink"`, `speaker_sink:null`,
+`card_profile:null`; both units active; `ss -lunp | grep ':47990'` empty; `netaudio send`
+exited 1 after 5 s with the unreachable line; `Connected: no`. Earlier unreachable checks
+(06:25Z, 05:50Z, 03:35Z, 17:31Z) were the same and are in git history. The last healthy check
+before the outage was 2026-12-24 14:30Z: `link-status` rewritten 14:30:18Z `connected`;
+`stream-status` written 14:30:22Z with `linked:true`, `flowing:true`, `volume:40`, `error:null`,
 `a2dp_sink_available:true` on speaker sink 2103414; capture flowing on
 `headset-head-unit-cvsd` (RMS 904, nonzero 100%); both units active; default sink the S/PDIF
 output; battery 100%. A capture listener was
 attached (`cat` on `capture.fifo`); the bridge journal since 14:00Z had no error, with the
 capture profile selected at 14:22:44Z and 14:27:30Z and each selection followed by the stream
-relinking and volume 40% reapplied. Earlier checks were healthy too, with capture idle on
-`a2dp-sink` or flowing on `headset-head-unit-cvsd` as listeners came and went; they are in
-git history. The bridge logged `speaker sink lost; waiting for it to return` at 14:51:49Z,
-just after the speaker dropped.
+relinking and volume 40% reapplied. The bridge logged `speaker sink lost; waiting for it to
+return` at 14:51:49Z, just after the speaker dropped, and the loop logged
+`speaker: UNKNOWN (unreachable)` from 14:51:59Z.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40
 since 2026-12-22 16:37Z). The card was `headset-head-unit-msbc` once on 2026-12-21 at 02:50Z,
 with a `cat` listener attached to `capture.fifo` (not owned by this checkout); listeners come and go,
