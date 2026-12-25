@@ -432,5 +432,8 @@ exits 1 after 5 seconds.
   the recorded answer. The stream is silent, plays only to the speaker sink, and must leave the
   default sink unchanged.
 
-Record each observation in `docs/acceptance.md` by the owner or breaker; rows 2.6, 2.7 and 2.8
-stay `owner` until a person performs them on the real speaker.
+Record each observation in `docs/acceptance.md` by the owner or breaker; rows 2.7 and 2.8
+stay `owner` until a person performs them on the real speaker (row 2.6 was verified on
+2026-12-25: the speaker returned at 14:14:19Z after 23 h 22 min unreachable, both units and
+their installed binaries untouched since 2026-12-24 16:27/16:37Z, and audio was flowing to the
+speaker sink again with the default sink unchanged).

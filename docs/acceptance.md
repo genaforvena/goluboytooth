@@ -18,7 +18,7 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 | 2.3 | Radio powered off and on: connected again within 60 seconds, unaided | verified |
 | 2.4 | An unreachable speaker causes bounded, backed-off retries and a visible UNKNOWN, never a tight loop or a false "connected" | verified |
 | 2.5 | Connecting the speaker never changes the box's default audio output | verified |
-| 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer; resolver for hardware exercise: operator (speaker power-cycle needs the physical device) | owner |
+| 2.6 | The speaker switched off and on again: sound is back with nobody touching a computer | verified |
 | 2.7 | The hub rebooted: the same; resolver: operator (rebooting the hub needs a person) | owner |
 | 2.8 | Restart of `bluetoothd`: the same; resolver: operator (needs sudo/hardware access) | owner |
 | 3.1 | Experiment: does a silent stream stop the speaker's idle power-off? Recorded answer with the capture's evidence (capture stopped at 2026-12-17 07:16Z; the sent stream played to the hub's default S/PDIF sink, not the speaker, until the bridge restarted at 2026-12-19 11:29Z and commit 1deacfb verified the speaker link at 11:44:40Z; the 21:11Z/09:33Z link gaps and brief 09:38Z disconnect happened with no stream at the speaker, the 21:36Z gap happened while the audio service had the stream linked to the speaker sink since 19:05Z, reason codes still unknown; needs root capture restored and a fresh silent run at the speaker; see [baseline-report](baseline-report.md#silent-stream-experiment-row-31)) | owner |
