@@ -50,7 +50,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  06:25Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
+  08:15Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy
+  check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
   history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
   gaps the journal shows (see the README's State paragraph and [the baseline
   report](baseline-report.md)).
@@ -383,7 +384,10 @@ cross-build and its PE32+ x86-64 console output are checked by the no-radio test
 machine is unrecorded (owner exercise, row 4.7).
 
 Verify a client without the speaker: run the hub loopback check above replacing the sender with
-the client pipeline pointing at `127.0.0.1 47990`.
+the client pipeline pointing at the loopback receiver's port (the example uses 47992, a free
+port), never 47990: while the hub audio service runs, 47990 is the live house bridge and would
+play the audio to the speaker, and with no speaker sink nothing answers on 47990 so the sender
+exits 1 after 5 seconds.
 
 ## Hardware verification (on the real speaker)
 
