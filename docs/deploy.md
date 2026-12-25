@@ -50,18 +50,19 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
-  19:31Z: speaker connected, `link-status` rewritten 19:30:51Z `connected`, `stream-status`
-  written 19:30:54Z, linked and flowing at volume 40 on speaker sink 2412108,
+  20:29Z: speaker connected, `link-status` rewritten 20:29:27Z `connected`, `stream-status`
+  written 20:29:32Z, linked and flowing at volume 40 on speaker sink 2432656,
   `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on UDP 47990,
-  both units active, default sink unchanged). The previous check at 18:59Z was the same idle
-  state on speaker sink 2400103; the one at 17:41Z was the same on speaker sink 2372222.
+  both units active, default sink unchanged). The previous check at 19:31Z was the same idle
+  state on speaker sink 2412108; the one at 18:59Z was the same on speaker sink 2400103; the
+  one at 17:41Z was the same on speaker sink 2372222.
   An earlier check at 2026-12-25 15:57Z caught a capture listener attached
   (`card_profile:"headset-head-unit-cvsd"`, capture flowing, RMS 85, nonzero 98%, speaker sink
   2338500); the listener closed at 15:59:07Z and the stream relinked at volume 40%. Since the
-  14:14Z reconnect the bridge journal shows 43 `capture profile headset-head-unit-cvsd selected`
-  lines and 39 `capture profile restored to a2dp-sink` lines (14:14:20Z–19:26:55Z), each close
-  relinking the stream at volume 40%; the last three sessions ran 19:02:30Z–19:03:35Z,
-  19:13:35Z–19:14:41Z and 19:24:40Z–19:26:55Z. It had
+  14:14Z reconnect the bridge journal shows 48 `capture profile headset-head-unit-cvsd selected`
+  lines and 44 `capture profile restored to a2dp-sink` lines (14:14:20Z–20:26:06Z), each close
+  relinking the stream at volume 40%; the last five sessions ran 19:36:56Z–19:41:31Z,
+  19:51:31Z–19:52:36Z, 20:02:36Z–20:03:49Z, 20:13:48Z–20:14:53Z and 20:24:54Z–20:26:06Z. It had
   been
   unreachable from 2026-12-24
   14:51:48Z to 2026-12-25 14:14:19Z
