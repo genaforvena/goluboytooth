@@ -51,7 +51,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph (last check 2026-12-25
   08:15Z: speaker unreachable, `link-status` `not-connected`, both units active; last healthy
-  check 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414, volume 40). Its
+  check 2026-12-24 14:30Z, capture flowing on `headset-head-unit-cvsd`, speaker sink 2103414,
+  volume 40). Its
   history since the capture stopped at 2026-12-17 07:16Z is mostly UNKNOWN, except the link
   gaps the journal shows (see the README's State paragraph and [the baseline
   report](baseline-report.md)).
