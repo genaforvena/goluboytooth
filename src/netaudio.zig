@@ -1170,6 +1170,7 @@ pub const send_not_ready_error = "netaudio: route not ready (speaker link is not
 pub const send_unreachable_error = "netaudio: hub unreachable or route not ready (no reply within 5s)\n";
 pub const send_socket_error = "netaudio: cannot open a UDP socket\n";
 pub const send_input_error = "netaudio: input is not whole s16le stereo frames\n";
+pub const receive_bind_error = "netaudio: cannot bind the receive address (in use or unavailable)\n";
 
 fn failSend(stderr: *Io.Writer, line: []const u8) !u8 {
     try stderr.writeAll(line);
@@ -1272,7 +1273,13 @@ pub fn main(init: std.process.Init) !u8 {
         var bridge: Bridge = .init(storage);
         var out_buf: [8192]u8 = undefined;
         var out: std.Io.File.Writer = .init(.stdout(), init.io, &out_buf);
-        var server = try UdpServer.bind(init.io, addr, &out.interface, &status, LinkStatus.speakerUp);
+        var server = UdpServer.bind(init.io, addr, &out.interface, &status, LinkStatus.speakerUp) catch {
+            var err_buf: [256]u8 = undefined;
+            var stderr: std.Io.File.Writer = .init(.stderr(), init.io, &err_buf);
+            try stderr.interface.writeAll(receive_bind_error);
+            try stderr.interface.flush();
+            return 1;
+        };
         defer server.socket.close(init.io);
         try server.serve(&bridge);
         return 0;

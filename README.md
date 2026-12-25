@@ -144,7 +144,9 @@ replayed by a test whose comment cites it; [Acceptance](docs/acceptance.md#which
 names a test for each row.
 
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
-computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio.
+computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio. A receiver that
+cannot bind its port or address exits 1 with one line on stderr:
+`netaudio: cannot bind the receive address (in use or unavailable)`.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

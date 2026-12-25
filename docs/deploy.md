@@ -233,13 +233,14 @@ bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
 Use a free port, not 47990: on the hub, when the speaker sink exists, the running audio service
-already listens there, and the receiver fails with `AddressInUse` (when the speaker sink is
-absent the audio service is not listening on 47990). The ports below (47992, 47991) are only
-examples; if one is still
-busy, pick another. `netaudio receive` exits on SIGTERM, but the port can stay bound for a moment
-after `kill`, so a rerun right away may fail with `AddressInUse`: wait a second or pick another port.
-After a kill that raced an in-flight send, the old receiver kept the port for longer (observed
-2026-12-17): then `pkill -f 'netaudio receive 127.0.0.1 47992'` or use another port.
+already listens there, and the receiver exits 1 with
+`netaudio: cannot bind the receive address (in use or unavailable)` on stderr (when the speaker
+sink is absent the audio service is not listening on 47990). The ports below (47992, 47991) are
+only examples; if one is still busy, pick another. `netaudio receive` exits on SIGTERM, but the
+port can stay bound for a moment after `kill`, so a rerun right away may fail to bind: wait a
+second or pick another port. After a kill that raced an in-flight send, the old receiver kept the
+port for longer (observed 2026-12-17): then `pkill -f 'netaudio receive 127.0.0.1 47992'` or use
+another port.
 ```sh
 tmp=$(mktemp -d)
 printf 'connected\n' > "$tmp/status"
@@ -254,13 +255,13 @@ wait "$pid" 2>/dev/null || true
 [ "$(tr -d '\0' < "$tmp/out" | wc -c)" -eq 3840 ] &&
   [ "$(tr -d '\0A' < "$tmp/out" | wc -c)" -eq 0 ] &&
   echo "connected: received the exact 3840 bytes once" ||
-  echo "connected: FAILED: $(wc -c < "$tmp/out") bytes; if the receiver printed AddressInUse, pick another port"
+  echo "connected: FAILED: $(wc -c < "$tmp/out") bytes; if the receiver said it cannot bind, pick another port"
 
 # With any other status the receiver must emit nothing at all (separate port: 47992 may still be
 # releasing from the killed process). The sender now also exits 1 with `netaudio: route not ready`
 # on stderr instead of streaming into a route that is not ready; capture that stderr and check
 # the exit code too. The error file is checked too: a receiver that died at start
-# (e.g. `AddressInUse`) emits nothing either, so an empty output alone proves nothing.
+# (e.g. cannot bind the receive address) emits nothing either, so an empty output alone proves nothing.
 printf 'not-connected\n' > "$tmp/status"
 zig-out/bin/netaudio receive 127.0.0.1 47991 "$tmp/status" > "$tmp/none" 2> "$tmp/err" &
 pid=$!
