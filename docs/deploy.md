@@ -99,11 +99,14 @@ journalctl --user -u goluboytooth -f
 ```
 
 The first service keeps the speaker connected and rewrites `~/.config/goluboytooth/link-status`
-with `connected` or `not-connected` on every pass. The audio service listens on UDP 47990 and
-plays only to the BlueZ speaker sink matching the configured speaker's address; while the status
-is not `connected` (or is older than 30 seconds, so a dead connect loop fails closed), received
-audio waits in the 5-second ring buffer. Both units have `Restart=always`, so killing either
-process is harmless.
+with `connected` or `not-connected` on every pass. The audio service binds UDP 47990 only while
+it finds the BlueZ speaker sink matching the configured speaker's address; while the sink is
+absent it publishes `error:"no_speaker_sink"` and sleeps 2 seconds, so nothing answers on UDP
+47990 and `netaudio send` fails after its 5-second probe with `netaudio: hub unreachable or
+route not ready (no reply within 5s)` even though `goluboytooth-audio.service` is active. Once
+the sink exists it plays only to that sink; while the status is not `connected` (or is older
+than 30 seconds, so a dead connect loop fails closed), received audio waits in the 5-second ring
+buffer. Both units have `Restart=always`, so killing either process is harmless.
 The desired volume lives in `~/.config/goluboytooth/volume` (one integer 0..100; default 60
 when missing or malformed). `netaudio volume` prints the current setting and
 `netaudio volume 35` atomically replaces it without restarting the bridge; the next stream start
@@ -224,8 +227,10 @@ even when the previous clip is still buffered: both play, the old clip first. Th
 bytes sent, so a real audio stream goes at 1x (one datagram every 10 ms).
 Run it with:
 
-Use a free port, not 47990: on the hub the running audio service already listens there, and the
-receiver fails with `AddressInUse`. The ports below (47992, 47991) are only examples; if one is still
+Use a free port, not 47990: on the hub, when the speaker sink exists, the running audio service
+already listens there, and the receiver fails with `AddressInUse` (when the speaker sink is
+absent the audio service is not listening on 47990). The ports below (47992, 47991) are only
+examples; if one is still
 busy, pick another. `netaudio receive` exits on SIGTERM, but the port can stay bound for a moment
 after `kill`, so a rerun right away may fail with `AddressInUse`: wait a second or pick another port.
 After a kill that raced an in-flight send, the old receiver kept the port for longer (observed
