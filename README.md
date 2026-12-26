@@ -173,8 +173,9 @@ names a test for each row.
 computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio. A receiver that
 cannot bind its port or address exits 1 with one line on stderr:
 `netaudio: cannot bind the receive address (in use or unavailable)`. An invalid receive address
-or port (on `send` or `receive`) prints the usage line and exits 3; `netaudio send` with an
-invalid HOST exits 1 with `netaudio: invalid or unresolvable HOST`.
+or port (on `send` or `receive`; a port is 1 to 65535, so 0 is refused too) prints the usage
+line and exits 3; `netaudio send` with an invalid HOST exits 1 with
+`netaudio: invalid or unresolvable HOST`.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

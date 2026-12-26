@@ -352,6 +352,10 @@ then streams and exits 0 at EOF. Failure exits 1 with one stderr line:
   that fails while streaming ends with the same line and exit 1.
 - `netaudio: input is not whole s16le stereo frames` when stdin is not a multiple of 4 bytes.
 
+An invalid HOST, PORT or ADDR prints the usage line
+`usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE`
+and exits 3. A port is 1 to 65535 (0 is refused on both `send` and `receive`).
+
 The probe is a startup check; a link gap after audio starts is still buffered by the hub, so a
 short gap loses no audio and does not stop the sender.
 

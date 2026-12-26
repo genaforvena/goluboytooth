@@ -1202,6 +1202,15 @@ pub fn runSend(io: Io, host: []const u8, port: u16, in: *Io.Reader, stderr: *Io.
     return 0;
 }
 
+/// Parse a CLI port: an integer from 1 to 65535. Port 0 is not a destination or bindable
+/// service port (Linux rejects a send to port 0 with EINVAL), so it is refused like any
+/// non-numeric or out-of-range text and prints usage.
+pub fn parsePort(text: []const u8) ?u16 {
+    const port = std.fmt.parseInt(u16, text, 10) catch return null;
+    if (port == 0) return null;
+    return port;
+}
+
 /// Resolve a `netaudio receive` ADDR: numeric IPv4/IPv6 (with an optional IPv6 scope).
 /// Null when the text is neither, so a bad ADDR prints usage like a bad PORT.
 pub fn receiveAddress(io: Io, text: []const u8, port: u16) ?Io.net.IpAddress {
@@ -1243,14 +1252,11 @@ pub fn main(init: std.process.Init) !u8 {
         return try runMeter(init.io, args[2]);
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "send") and (args.len == 3 or args.len == 4)) {
-        const port: u16 = if (args.len == 4)
-            std.fmt.parseInt(u16, args[3], 10) catch {
-                try stdout.interface.writeAll(usage);
-                try stdout.interface.flush();
-                return 3;
-            }
-        else
-            default_port;
+        const port: u16 = if (args.len == 4) parsePort(args[3]) orelse {
+            try stdout.interface.writeAll(usage);
+            try stdout.interface.flush();
+            return 3;
+        } else default_port;
         var read_buf: [8192]u8 = undefined;
         var reader = std.Io.File.stdin().reader(init.io, &read_buf);
         var err_buf: [256]u8 = undefined;
@@ -1258,7 +1264,7 @@ pub fn main(init: std.process.Init) !u8 {
         return try runSend(init.io, args[2], port, &reader.interface, &stderr.interface, ready_wait_s * 1000, probe_retry_ms);
     }
     if (args.len == 5 and std.mem.eql(u8, args[1], "receive")) {
-        const port: u16 = std.fmt.parseInt(u16, args[3], 10) catch {
+        const port: u16 = parsePort(args[3]) orelse {
             try stdout.interface.writeAll(usage);
             try stdout.interface.flush();
             return 3;
@@ -2575,6 +2581,19 @@ test "receiver address accepts numeric addresses and refuses names" {
     try std.testing.expect(v6.eql(&Io.net.IpAddress{ .ip6 = .loopback(47992) }));
     try std.testing.expect(receiveAddress(io, "localhost", 47992) == null);
     try std.testing.expect(receiveAddress(io, "not an address", 47992) == null);
+}
+
+test "port parsing refuses zero, out-of-range and non-numeric text" {
+    try std.testing.expectEqual(@as(?u16, 47990), parsePort("47990"));
+    try std.testing.expectEqual(@as(?u16, 1), parsePort("1"));
+    try std.testing.expectEqual(@as(?u16, 65535), parsePort("65535"));
+    try std.testing.expect(parsePort("0") == null);
+    try std.testing.expect(parsePort("+0") == null);
+    try std.testing.expect(parsePort("-0") == null);
+    try std.testing.expect(parsePort("65536") == null);
+    try std.testing.expect(parsePort("abc") == null);
+    try std.testing.expect(parsePort("") == null);
+    try std.testing.expect(parsePort(" 47990") == null);
 }
 
 test "bounded receive times out on silence and receives a datagram" {
