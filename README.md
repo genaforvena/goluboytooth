@@ -7,14 +7,13 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-26 15:04Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-26 15:21Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z). It is paired and bonded (`bluetoothctl info` shows
 `Connected: no`), `link-status` says `not-connected`, `stream-status` stays fresh with
-`link:"not-connected"`, `speaker_sink:null`, `stream_sink:null`, `linked:false`,
-`flowing:false`, `volume:null`, `error:"no_speaker_sink"`, `card_profile:null`,
-`a2dp_sink_available:null`, and nothing listens on UDP 47990. Earlier events are in git
-history; the live check below is the current snapshot.
+`error:"no_speaker_sink"`, and nothing listens on UDP 47990. The live check below has the
+full snapshot; earlier events are in git history.
+
 The Bose is Mishe's voice in the house
 and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with
 `netaudio send` while `~/.config/goluboytooth/link-status` says `connected`. While the speaker
@@ -22,7 +21,7 @@ sink is absent the hub either has no UDP receiver (if the bridge has had no spea
 started: `ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
 unreachable or route not ready (no reply within 5s)`), or the receiver is still bound from
 before the drop and answers NOT-READY (`netaudio send` exits 1 at once with `netaudio: route
-not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 15:04Z the
+not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 15:21Z the
 first case held: the audio unit has been running since 13:24:02Z with no speaker sink, so
 `ss -lunp | grep ':47990'` was empty and `netaudio send 127.0.0.1 47990` printed
 `netaudio: hub unreachable or route not ready (no reply within 5s)` and exited 1 after 5 s.
@@ -99,9 +98,9 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 15:04Z the speaker was
-not connected: `link-status` rewritten 15:04:39Z `not-connected`; `stream-status` written
-15:04:43Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 15:21Z the speaker was
+not connected: `link-status` rewritten 15:21:09Z `not-connected`; `stream-status` written
+15:21:11Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, audio
@@ -110,7 +109,7 @@ not connected: `link-status` rewritten 15:04:39Z `not-connected`; `stream-status
 `bluetoothctl info` showed the speaker paired and bonded, `Connected: no`; persisted volume 40;
 `netaudio send 127.0.0.1 47990` exited 1 after 5 s with `netaudio: hub unreachable or route not
 ready (no reply within 5s)`; journalctl has no new audio or connect-loop entries since 13:24:02Z.
-Earlier live checks: at 14:52Z and 13:31Z the state was the same; at 13:19Z the receiver
+Earlier live checks: at 15:04Z, 14:52Z and 13:31Z the state was the same; at 13:19Z the receiver
 was still bound (`netaudio` pid 3498441 on `0.0.0.0:47990`) and `netaudio send 127.0.0.1 47990`
 exited 1 in 0.046 s with `netaudio: route not ready (speaker link is not connected or its
 status is stale)`; at 20:49Z (2026-12-25) the speaker was connected (`linked:true`,
