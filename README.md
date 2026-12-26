@@ -7,14 +7,16 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-26 18:56Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-26 19:33Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
-14:51:48Z to 2026-12-25 14:14:19Z). It is paired and bonded; there were 8 consecutive 5-second
-samples of `Connected: no` over 18:55:28Z–18:56:04Z, BlueZ (restarted at 18:30:04Z) logged
-`a2dp-sink profile connect failed ... Device or resource busy` at 18:50:31Z and no new attempt
-since, there is no bluez sink on the hub, and `link-status` stays `not-connected`, `stream-status`
-stays fresh with `error:"no_speaker_sink"`, and no UDP receiver is bound on port 47990. The live
-check below has the full snapshot; earlier events are in git history.
+14:51:48Z to 2026-12-25 14:14:19Z). It is paired and bonded; `bluetoothctl info` flaps between
+`Connected: yes` and `Connected: no` every few seconds (8 samples 5 s apart over
+19:32:27Z–19:33:02Z: `no`, then five `yes`, then `no`, `yes`, `no`), with 0 `MediaTransport1`
+objects, BlueZ logging `a2dp-sink profile connect failed ... Device or resource busy` repeatedly
+(18:50:31Z, then 19:10:40Z onward, latest 19:33:05Z), no bluez sink on the hub, `link-status`
+staying `not-connected`, `stream-status` staying fresh with `error:"no_speaker_sink"`, and no UDP
+receiver bound on port 47990. The live check below has the full snapshot; earlier events are in
+git history.
 
 The Bose is Mishe's voice in the house
 and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with
@@ -23,10 +25,10 @@ sink is absent the hub either has no UDP receiver (if the bridge has had no spea
 started: `ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
 unreachable or route not ready (no reply within 5s)`), or the receiver is still bound from
 before the drop and answers NOT-READY (`netaudio send` exits 1 at once with `netaudio: route
-not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 18:56Z the
+not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 19:32Z the
 first case held: `ss -lunp | grep ':47990'` was empty, and `netaudio send 127.0.0.1 47990`
 printed `netaudio: hub unreachable or route not ready (no reply within 5s)` and exited 1 after
-5.083 s. Both units stay active and `stream-status` stays fresh with `error:"no_speaker_sink"`.
+5.031 s. Both units stay active and `stream-status` stays fresh with `error:"no_speaker_sink"`.
 The capture listener attaches in short sessions: `audio_listener.py` (a tauftauf plant process) opens and closes
 `~/.config/goluboytooth/capture.fifo`, the bridge switches the card to `headset-head-unit-cvsd`
 while one is attached, and restores `a2dp-sink` and relinks when it closes. Since the 14:14Z
@@ -98,19 +100,23 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 18:56Z the speaker was
-not connected: `link-status` rewritten 18:56:55Z `not-connected`; `stream-status` written
-18:57:00Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 19:33Z the speaker was
+not connected: `link-status` rewritten 19:33:41Z `not-connected`; `stream-status` written
+19:33:15Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, NRestarts=0;
 audio `goluboytooth-audio.service` MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1);
 `ss -lunp | grep ':47990'` was empty (no `netaudio` listener); default sink unchanged (the
-S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, `Connected: no` in
-all 8 samples 5 s apart over 18:55:28Z–18:56:04Z; `wpctl status` showed no bluez sink;
-persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 5.083 s with `netaudio: hub
-unreachable or route not ready (no reply within 5s)`.
-Earlier live checks: at 18:22Z the speaker was not connected, `bluetoothctl info` flapped
+S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, `Connected` flapping
+between `yes` and `no` in 8 samples 5 s apart over 19:32:27Z–19:33:02Z (`no`, five `yes`,
+`no`, `yes`, `no`), with 0 `MediaTransport1` objects and BlueZ logging `a2dp-sink profile
+connect failed ... Device or resource busy` roughly every 9 s up to 19:33:05Z; `wpctl status`
+showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 5.031 s
+with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
+Earlier live checks: at 18:56Z the speaker was still not connected but `bluetoothctl info`
+showed `Connected: no` in all 8 samples 5 s apart over 18:55:28Z–18:56:04Z and BlueZ had no
+new attempt since 18:50:31Z; at 18:22Z the speaker was not connected, `bluetoothctl info` flapped
 `Connected: yes`/`no` and the receiver was bound on UDP 47990 (pid 4094927, started 16:40:52Z;
 `netaudio send` exited 1 in 0.010 s with `netaudio: route not ready (speaker link is not
 connected or its status is stale)`); at 18:17Z the same not-connected state (`link-status`
