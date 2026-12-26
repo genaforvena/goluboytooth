@@ -1024,13 +1024,46 @@ fn parseVolumeReader(in: *std.Io.Reader) ?u8 {
     return @intCast(value);
 }
 
+/// Create the parent directory of `path`, one component at a time from the root forward.
+/// Deliberately does not use std's `createDirPath`: on `FileNotFound` from a mkdirat it steps
+/// back to the previous component, looping forever when a filesystem reports ENOENT for a
+/// missing child of an existing directory (e.g. procfs: `mkdir /proc/nonexistent` -> ENOENT).
+fn makeParentDirectory(io: Io, path: []const u8) !void {
+    const dirname = std.Io.Dir.path.dirname(path) orelse return;
+    if (dirname.len == 0) return;
+    const cwd = std.Io.Dir.cwd();
+    var it = std.Io.Dir.path.componentIterator(dirname);
+    while (it.next()) |component| {
+        cwd.createDir(io, component.path, .default_dir) catch |err| switch (err) {
+            error.PathAlreadyExists => {
+                var dir = try cwd.openDir(io, component.path, .{});
+                dir.close(io);
+            },
+            else => |e| return e,
+        };
+    }
+}
+
+/// Create the atomic temp file beside `path`, creating missing parent directories first.
+/// Never asks `createFileAtomic` to make the path: `.make_path = true` can loop forever on the
+/// pseudo-filesystem failure above.
+fn createAtomicWithParents(io: Io, path: []const u8) !std.Io.File.Atomic {
+    return std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true }) catch |err| switch (err) {
+        error.FileNotFound => {
+            try makeParentDirectory(io, path);
+            return std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true });
+        },
+        else => |e| return e,
+    };
+}
+
 /// Atomically replace the persisted desired volume (write a unique sibling temp file, then
 /// rename it into place; a failed write or rename removes the temp file).
 pub fn writeVolume(io: Io, path: []const u8, volume: u8) !void {
     if (volume > 100) return error.InvalidVolume;
     var text_buf: [8]u8 = undefined;
     const text = try std.fmt.bufPrint(&text_buf, "{d}\n", .{volume});
-    var atomic = try std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true, .make_path = true });
+    var atomic = try createAtomicWithParents(io, path);
     defer atomic.deinit(io);
     try atomic.file.writeStreamingAll(io, text);
     try atomic.replace(io);
@@ -1114,7 +1147,7 @@ fn writeLevel(io: Io, path: []const u8, level: Level) void {
     const now_s: i64 = @intCast(@divTrunc(Io.Clock.real.now(io).nanoseconds, std.time.ns_per_s));
     var line_buf: [64]u8 = undefined;
     const line = std.fmt.bufPrint(&line_buf, "{d} {d} {d}\n", .{ now_s, level.rms, level.nonzero_share }) catch return;
-    var atomic = std.Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true, .make_path = true }) catch return;
+    var atomic = createAtomicWithParents(io, path) catch return;
     defer atomic.deinit(io);
     atomic.file.writeStreamingAll(io, line) catch return;
     atomic.replace(io) catch return;
@@ -2764,6 +2797,22 @@ test "volume control: parse, default fallback, and atomic replace" {
         }
         try std.testing.expectEqual(@as(usize, 1), seen);
     }
+}
+
+test "volume write creates missing parent dirs and returns on an uncreatable parent" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const nested = try std.fmt.allocPrint(std.testing.allocator, ".zig-cache/tmp/{s}/deep/er/volume", .{tmp.sub_path});
+    defer std.testing.allocator.free(nested);
+    try writeVolume(io, nested, 42);
+    try std.testing.expectEqual(@as(u8, 42), readVolume(io, nested));
+
+    // procfs refuses to create children of /proc with ENOENT while /proc itself exists;
+    // walking backward on ENOENT looped forever, so a failure here must return.
+    if (std.Io.Dir.cwd().access(io, "/proc", .{})) |_| {
+        try std.testing.expectError(error.FileNotFound, writeVolume(io, "/proc/nonexistent-gbt-volume/volume", 50));
+    } else |_| {}
 }
 
 fn meterTestFill(buf: []u8, count: usize, value: i16, fill_count: usize, fill_value: i16) void {
