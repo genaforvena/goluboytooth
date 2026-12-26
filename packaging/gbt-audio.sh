@@ -32,6 +32,7 @@ devices="${GBT_DEVICES:-$HOME/.config/goluboytooth/devices.json}"
 streamfile="${GBT_STREAM_STATUS:-$HOME/.config/goluboytooth/stream-status}"
 stream_tmp="${streamfile}.tmp.$$"
 errfile="${TMPDIR:-/tmp}/gbt-audio-err.$$"
+streamfifo="${TMPDIR:-/tmp}/gbt-audio-stream.$$"
 capturefifo="${GBT_CAPTURE_FIFO:-${XDG_CONFIG_HOME:-$HOME/.config}/goluboytooth/capture.fifo}"
 # HFP mSBC delivers comfort noise instead of room speech on the Bose; CVSD carries speech.
 capture_profile="${GBT_CAPTURE_PROFILE:-headset-head-unit-cvsd}"
@@ -48,6 +49,7 @@ capture_target=""
 capture_target_ok=0
 cap_pid=""
 play_pid=""
+rx_pid=""
 cap_src_id=""
 cap_started=0
 cap_just_started=0
@@ -61,11 +63,36 @@ st_capture_rms=""
 st_capture_nonzero_share=""
 card=""
 mkdir -p "$(dirname "$streamfile")" 2>/dev/null || true
+# Stop a playback child with a bounded wait: pw-play on the hub blocks SIGTERM (observed with
+# SIGTERM pending in /proc/<pid>/status), so a bare wait would wedge the bridge forever.
+stop_pid() {
+  p=$1
+  [ -n "$p" ] || return 0
+  kill "$p" 2>/dev/null || true
+  n=0
+  while kill -0 "$p" 2>/dev/null; do
+    st=""
+    [ -r "/proc/$p/stat" ] && read -r _ _ st _ < "/proc/$p/stat" 2>/dev/null
+    [ "$st" = Z ] && break
+    [ "$n" -ge 10 ] && break
+    sleep 0.1 2>/dev/null || true
+    n=$((n + 1))
+  done
+  if kill -0 "$p" 2>/dev/null; then
+    st=""
+    [ -r "/proc/$p/stat" ] && read -r _ _ st _ < "/proc/$p/stat" 2>/dev/null
+    [ "$st" = Z ] || kill -9 "$p" 2>/dev/null || true
+  fi
+  wait "$p" 2>/dev/null || true
+}
 cleanup() {
   if [ -n "$play_pid" ]; then
-    kill "$play_pid" 2>/dev/null || true
-    wait "$play_pid" 2>/dev/null || true
+    stop_pid "$play_pid"
     play_pid=""
+  fi
+  if [ -n "$rx_pid" ]; then
+    stop_pid "$rx_pid"
+    rx_pid=""
   fi
   if [ -n "$cap_pid" ]; then
     kill "$cap_pid" 2>/dev/null || true
@@ -76,7 +103,7 @@ cleanup() {
     pactl set-card-profile "$card" "$playback_profile" 2>/dev/null || true
     switched_profile=0
   fi
-  rm -f "$stream_tmp" "$errfile" "$capreq" "$capgo" "$capstop" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
+  rm -f "$stream_tmp" "$errfile" "$streamfifo" "$capreq" "$capgo" "$capstop" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
@@ -793,8 +820,13 @@ while :; do
   fi
   before=$(pactl list short sink-inputs 2>/dev/null | awk '{printf "%s ", $1}')
   : > "$errfile" 2>/dev/null || true
-  "$bin" receive 0.0.0.0 "$port" "$status" 2>"$errfile" |
-    pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - 2>>"$errfile" &
+  # A FIFO keeps both pipeline pids as direct children of this shell ($! of a pipeline only
+  # names the last command), so teardown stops the receiver too and never leaves it bound.
+  rm -f "$streamfifo" 2>/dev/null || true
+  mkfifo "$streamfifo" 2>/dev/null || true
+  "$bin" receive 0.0.0.0 "$port" "$status" >"$streamfifo" 2>"$errfile" &
+  rx_pid=$!
+  pw-play --target="$sink" --rate 48000 --channels 2 --format s16 - <"$streamfifo" 2>>"$errfile" &
   play_pid=$!
   input=""
   tries=0
@@ -894,9 +926,11 @@ while :; do
       [ "$state" = linked ] || break
     done
   fi
-  kill "$play_pid" 2>/dev/null || true
-  wait "$play_pid" 2>/dev/null || true
+  stop_pid "$play_pid"
   play_pid=""
+  stop_pid "$rx_pid"
+  rx_pid=""
+  rm -f "$streamfifo" 2>/dev/null || true
   # The pipeline is gone; the sink-input with it. Never leave the last status claiming a
   # stream that is no longer running.
   if [ "$linked" = 1 ] && [ -z "$st_error" ]; then

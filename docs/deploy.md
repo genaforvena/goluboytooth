@@ -173,7 +173,11 @@ It keeps checking once per second while the stream plays (`GBT_VERIFY_INTERVAL` 
 a malformed, non-positive or below-0.1-second value falls back to one second):
 if the speaker sink disappears (profile switch, reconnect) it logs
 `audio: speaker sink lost; waiting for it to return`, then moves the stream back when the sink
-returns, or restarts the pipeline if the move fails or the sink-input vanishes.
+returns, or restarts the pipeline if the move fails or the sink-input vanishes. Restarting the
+pipeline stops both `netaudio receive` and `pw-play`, escalates to SIGKILL after one second
+when either ignores SIGTERM (live `pw-play` was observed with SIGTERM blocked and pending), and
+reaps both before the next attempt, so a stuck player can neither wedge the bridge nor leave
+the receiver bound to the UDP port.
 The bridge also publishes `~/.config/goluboytooth/stream-status` (`GBT_STREAM_STATUS` overrides
 the path) as one JSON object, atomically replaced by writing a sibling temp file and renaming it
 into place on every verify pass and whenever an attempt fails or the speaker sink is missing.

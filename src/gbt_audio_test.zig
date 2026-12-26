@@ -162,6 +162,8 @@ const fake_pw_play =
     \\#!/bin/sh
     \\# Simulate pw-play falling back to the default sink despite --target.
     \\printf '99 48\n' > "$FAKE_STATE"
+    \\# Like pw-play seen live with SIGTERM blocked: ignoring TERM must not wedge teardown.
+    \\[ "${FAKE_PLAY_IGNORE_TERM:-0}" = 1 ] && trap '' TERM INT
     \\exec /bin/sleep "${FAKE_PLAY_SLEEP:-1}"
 ;
 
@@ -264,6 +266,9 @@ const fake_sleep =
     \\      if [ -n "${FAKE_CLEAR_FAIL_TICK:-}" ] && [ "$n" = "$FAKE_CLEAR_FAIL_TICK" ]; then
     \\        rm -f "$FAKE_FAIL_SET_FILE"
     \\      fi
+    \\      if [ -n "${FAKE_VANISH_TICK:-}" ] && [ "$n" = "$FAKE_VANISH_TICK" ]; then
+    \\        rm -f "$FAKE_STATE"
+    \\      fi
     \\      if [ -n "${FAKE_EXTERNAL_RESET_TICK:-}" ] && [ "$n" = "$FAKE_EXTERNAL_RESET_TICK" ]; then
     \\        printf 'a2dp-sink\n' > "$FAKE_PROFILE_FILE"
     \\        [ "${FAKE_ATTACK_UNREADABLE_AFTER_RESET:-0}" = 1 ] && : > "$FAKE_PROFILE_FILE.reset-unreadable"
@@ -290,6 +295,8 @@ const fake_sleep =
 const Options = struct {
     fail_move: bool = false,
     profile_switch: bool = false,
+    play_ignore_term: bool = false,
+    vanish_at_tick: ?u8 = null,
     verify_interval: []const u8 = "0.2",
     volume_text: ?[]const u8 = null,
     restart_change: ?[]const u8 = null,
@@ -437,7 +444,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
     // second); keep the playback pipeline alive until the test stops the bridge so a
     // fake sleep 2 never ends the bridge mid-observation.
-    try env.put("FAKE_PLAY_SLEEP", if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.play_ignore_term) "30" else if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_IGNORE_TERM", if (opts.play_ignore_term) "1" else "0");
+    if (opts.vanish_at_tick) |t| try env.put("FAKE_VANISH_TICK", try std.fmt.allocPrint(arena, "{d}", .{t}));
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
     if (opts.lying_sink_id) try env.put("FAKE_LYING_SINK_ID", "1");
     if (opts.get_volume) |v| try env.put("FAKE_GET_VOLUME", v);
@@ -726,6 +735,22 @@ test "a profile switch mid-stream moves the fallen-back stream when the speaker 
     try std.testing.expect(std.mem.find(u8, f.out, "aa_bb") == null);
     try std.testing.expect(std.mem.find(u8, f.log, "move-sink-input 99 3736") != null);
     try std.testing.expectEqualStrings("99 3736\n", f.state);
+}
+
+test "a vanished sink-input with a player that ignores TERM is killed and restarted" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .play_ignore_term = true,
+        .vanish_at_tick = 2,
+        .link_word = "not-connected\n",
+    });
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: stream sink-input vanished; restarting") != null);
+    try std.testing.expect(std.mem.find(u8, f.out, "audio: playback stopped; retrying") != null);
+    try std.testing.expect(std.mem.find(u8, f.stream, "\"error\":\"stream_vanished\"") != null);
+    try std.testing.expectEqual(@as(u8, 0), f.code);
 }
 
 test "a malformed or zero verify interval falls back to one second" {
