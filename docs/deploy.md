@@ -103,9 +103,11 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   `packaging/gbt-audio.sh` start during a docs check, not a real capture listener; it was
   killed and the service units were unaffected. Earlier sessions are in git history.
   The link had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m),
-  then connected from 14:14:49Z to 21:10:08Z. Its history since the capture stopped at
-  2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the README's
-  State paragraph and [the baseline report](baseline-report.md)).
+  then connected from 14:14:49Z to 21:10:08Z, and briefly reconnected on 2026-12-26 from
+  16:40:51Z (`speaker: connected`, stream linked at volume 40%) until 16:41:13Z (`UNKNOWN
+  (unreachable)`; speaker sink lost at 16:41:03Z), 22 s. Its history since the capture stopped
+  at 2026-12-17 07:16Z is mostly UNKNOWN, except the link gaps the journal shows (see the
+  README's State paragraph and [the baseline report](baseline-report.md)).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
   DEVICES.json [STATUS_FILE]` runs one pass (observe, and connect if wanted and not connected),
   prints `speaker: <state>` to stdout, writes `STATUS_FILE` when given, and exits 0. If

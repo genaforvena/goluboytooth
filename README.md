@@ -9,7 +9,8 @@ killed, reset or switched off, and the system comes back without a human.
 
 **State:** the speaker is not connected as of 2026-12-26 21:57Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
-14:51:48Z to 2026-12-25 14:14:19Z). It is paired and bonded; `bluetoothctl info` showed
+14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
+until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` showed
 `Connected: no` in all 8 samples 5 s apart over 21:57:57Z–21:58:32Z, with 0 `MediaTransport1`
 objects (at 20:37Z it had flapped between `Connected: yes` and `Connected: no`), BlueZ logged
 `a2dp-sink profile connect failed ... Device or resource busy` 890 times between 20:38Z and
@@ -93,8 +94,11 @@ connect loop's journal is the one exception. It printed `UNKNOWN (unreachable)` 
 the audio service logged the speaker sink lost at 21:36:31Z and the stream linked to it again at
 21:41:12Z). Since then it shows shorter gaps, each followed by `connected`: 2026-12-21 10:37Z
 (9 s), 10:50Z (10 s), 10:50:51Z (10 s), 10:51:48Z (15 s), 10:53Z (the loop was restarted at
-10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), 2026-12-22 05:40:14Z (9 s), and the long one
-from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m).
+10:57:20Z), 10:58:50Z (10 s), 14:36:46Z (18 s), 2026-12-22 05:40:14Z (9 s), the long one
+from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m), and a brief reconnect on
+2026-12-26: `connected` at 16:40:51Z and `UNKNOWN (unreachable)` again at 16:41:13Z (22 s;
+the audio service logged `speaker sink found; volume 40%` at 16:40:52Z and `speaker sink
+lost; waiting for it to return` at 16:41:03Z).
 
 Live checks are a snapshot, not a durable fact. To do one:
 `cat ~/.config/goluboytooth/link-status` (must say `connected` and have been rewritten within
