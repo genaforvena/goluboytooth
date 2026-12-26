@@ -181,7 +181,10 @@ has the hub install, the client commands (including Windows) and the hardware ch
   pass instead of retrying a stale `Connected` state forever or racing BlueZ services that are
   still disconnecting; the observation and that teardown share the same 10-second budget from
   the observation's start, so a slow BlueZ reply cannot stretch a pass past the budget (see
-  [Deploying](docs/deploy.md)). `goluboytooth --once
+  [Deploying](docs/deploy.md)). If BlueZ refuses `Connect` because another attempt is stuck
+  (`org.bluez.Error.InProgress` or `org.bluez.Error.Busy`) while the link stays
+  `Connected: no`, the loop clears it with `Disconnect` and retries `Connect` in the same pass
+  within the connect deadline. `goluboytooth --once
   DEVICES.json [STATUS_FILE]` prints the state and exits after one pass (exit 1 if `STATUS_FILE`
   cannot be written or `DEVICES.json` cannot be read or parsed; an unreadable site file leaves
   `STATUS_FILE` untouched; any argument starting with `-` other than `--once` is refused with

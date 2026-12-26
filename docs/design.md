@@ -60,7 +60,10 @@ range just after a try started, that try fails (10 s), then comes the pause (5 s
 observes (2 s), connects (10 s) and observes again (2 s): 29 s in all. A pass that finds a stale
 link and tears it down counts its observation and teardown against that same 10 s connect budget
 from the observation's start, so it too finishes in 10 s and leaves the same 29 s for the speaker
-that is already in range when the pass starts. The loop also has to report the link within that
+that is already in range when the pass starts. A `Connect` refused because an earlier attempt is
+stuck in the radio (`InProgress` or `Busy`, with the link still reported not connected) is
+cleared with `Disconnect` and retried in the same pass, on the connect deadline. The loop also
+has to report the link within that
 time; a pass reports right after it finishes, so the worst case is 29 s. There is no room for a
 growing back-off: the fixed pause is the bound on retries. "Backed-off" therefore means no more
 than one try per pause, however fast BlueZ fails. A speaker that cannot be reached is shown as
