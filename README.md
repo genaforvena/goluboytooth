@@ -7,17 +7,19 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-26 21:57Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-26 23:41Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
-until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` showed
-`Connected: no` in all 8 samples 5 s apart over 21:57:57Z–21:58:32Z, with 0 `MediaTransport1`
-objects (at 20:37Z it had flapped between `Connected: yes` and `Connected: no`), BlueZ logged
-`a2dp-sink profile connect failed ... Device or resource busy` 890 times between 20:38Z and
-21:17:51Z (latest 21:17:51Z; no new one since 21:18Z, only `Hands-Free Voice gateway ... Host
-is down` lines), no bluez sink on the hub, `link-status` staying `not-connected`,
-`stream-status` staying fresh with `error:"no_speaker_sink"`, and no UDP receiver bound on port
-47990. The live check below has the full snapshot; earlier events are in git history.
+until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` flapped between
+`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 23:41:03Z–23:41:38Z (five
+`yes`, three `no`), with 0 `MediaTransport1` objects. BlueZ logged `a2dp-sink profile connect
+failed ... Device or resource busy` 890 times between 20:38Z and 21:17:51Z, then none until
+23:24:28Z; since then it has logged 300 more (23:24:28Z–23:42:21Z) alongside `a2dp-source
+profile connect failed ... Device or resource busy`. There is no bluez sink on the hub,
+`link-status` stays `not-connected`, `stream-status` stays fresh with
+`error:"no_speaker_sink"`, and no UDP receiver is bound on port 47990. The connect loop logged
+only `speaker: adapter_off` at 22:52:39Z and `speaker: UNKNOWN (unreachable)` at 22:52:54Z.
+The live check below has the full snapshot; earlier events are in git history.
 
 The Bose is Mishe's voice in the house
 and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with
@@ -111,22 +113,30 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 21:57Z the speaker was
-not connected: `link-status` rewritten 21:57:52Z `not-connected`; `stream-status` written
-21:57:57Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 23:41Z the speaker was
+not connected: `link-status` rewritten 23:41:36Z `not-connected`; `stream-status` written
+23:41:42Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, NRestarts=0;
 audio `goluboytooth-audio.service` MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1);
 `ss -lunp | grep ':47990'` was empty (no `netaudio` listener); default sink unchanged (the
-S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, `Connected: no` in
-all 8 samples 5 s apart over 21:57:57Z–21:58:32Z, with 0 `MediaTransport1` objects;
-`bluetoothd` (pid 1216811, restarted 18:30:04Z) logged `a2dp-sink profile connect failed ...
-Device or resource busy` 890 times from 20:38:04Z to 21:17:51Z and none since 21:18Z (only
-`Unable to get Hands-Free Voice gateway SDP record: Host is down` lines); `wpctl status` showed
-no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 5.035 s with
-`netaudio: hub unreachable or route not ready (no reply within 5s)`.
-Earlier live checks: at 20:38Z the speaker was not connected (`link-status` rewritten 20:38:22Z
+S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, flapping between
+`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 23:41:03Z–23:41:38Z (five
+`yes`, three `no`), with 0 `MediaTransport1` objects; `bluetoothd` (pid 1216811, restarted
+18:30:04Z) logged `a2dp-sink profile connect failed ... Device or resource busy` 890 times
+from 20:38:04Z to 21:17:51Z, none from 21:18Z to 23:24:27Z, then 300 more from 23:24:28Z to
+23:42:21Z (plus `a2dp-source profile connect failed ... Device or resource busy`); `wpctl
+status` showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1
+in 5.11 s with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
+Earlier live checks: at 21:57Z the same not-connected state
+(`link-status` rewritten 21:57:52Z `not-connected`; `stream-status` written 21:57:57Z with the
+same fields; both units active; `ss -lunp | grep ':47990'` empty; default sink unchanged;
+`Connected: no` in all 8 samples 5 s apart over 21:57:57Z–21:58:32Z, 0 `MediaTransport1`
+objects; `bluetoothd` logged `a2dp-sink profile connect failed ... Device or resource busy`
+890 times from 20:38:04Z to 21:17:51Z and none since 21:18Z; no bluez sink; persisted volume
+40; `netaudio send 127.0.0.1 47990` exited 1 in 5.035 s with the same message); at 20:38Z the
+speaker was not connected (`link-status` rewritten 20:38:22Z
 `not-connected`; `stream-status` written 20:38:24Z with the same fields; both units active;
 `ss -lunp | grep ':47990'` empty; default sink unchanged; `Connected` flapping between `yes` and
 `no` in 8 samples 5 s apart over 20:37:44Z–20:38:20Z (`no`, four `yes`, `no`, `yes`, `no`), 0
