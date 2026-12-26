@@ -44,8 +44,9 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
 - The connect loop (`goluboytooth`) keeps the speaker named in
   `{"speaker": {"address": "..."}}` connected; `"wanted": false` leaves it alone. When BlueZ
   reports the link up but there is no audio transport, the loop first asks for the A2DP profile;
-  if that fails or does not answer within half the connect budget, it disconnects and reconnects
-  the link instead of retrying a stale `Connected` state forever. The whole connect shares one
+  if that fails or does not answer within half the connect budget, it disconnects the link and
+  rebuilds it on the next pass instead of retrying a stale `Connected` state forever or hitting
+  BlueZ services that are still disconnecting. The whole connect shares one
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and

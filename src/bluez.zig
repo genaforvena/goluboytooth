@@ -77,18 +77,15 @@ pub const Bluez = struct {
 
         var r: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
         defer r.close();
+        // BlueZ replies to Disconnect before its profile disconnect callbacks settle; a Connect
+        // now hits services still DISCONNECTING and fails with EBUSY. The next pass re-observes
+        // and rebuilds the link after the pause, when the services are down.
         _ = r.call(.{
             .destination = "org.bluez",
             .path = path_buf[0..path_len],
             .interface = "org.bluez.Device1",
             .member = "Disconnect",
         }, b.buf) catch {};
-        _ = try r.call(.{
-            .destination = "org.bluez",
-            .path = path_buf[0..path_len],
-            .interface = "org.bluez.Device1",
-            .member = "Connect",
-        }, b.buf);
     }
 
     pub fn sleep(b: *Bluez, seconds: u32) !void {
@@ -228,6 +225,10 @@ const World = struct {
     /// The A2DP profile connect fails or is never answered while the old link is up.
     profile_refuses: bool = false,
     profile_silent: bool = false,
+    /// BlueZ answers the Disconnect call before profile disconnect callbacks settle; a Connect
+    /// while any service is still DISCONNECTING is refused with EBUSY (BlueZ 5.72 service.c).
+    disconnecting: bool = false,
+    busy_connects: u32 = 0,
     /// Delay the object-tree reply, as a slow or lying bus can.
     look_delay_ms: u32 = 0,
     connects: u32 = 0,
@@ -367,23 +368,32 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         var kind: u8 = 2;
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
             if (w.look_delay_ms > 0) try io.sleep(.fromMilliseconds(w.look_delay_ms), .awake);
+            // A later pass sees the link down; by then the profile disconnect callbacks settled.
+            if (w.disconnecting and !w.link) w.disconnecting = false;
             sig = "a{oa{sa{sv}}}";
             try w.objects(&b);
         } else if (memberIs(fields, "ConnectProfile")) {
             w.profile_connects += 1;
             if (w.profile_silent) continue;
-            if (w.profile_refuses or std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
+            if (w.disconnecting) {
+                w.busy_connects += 1;
+                kind = 3;
+            } else if (w.profile_refuses or std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
         } else if (memberIs(fields, "Disconnect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.disconnects += 1;
             if (!w.link) kind = 3 else {
                 w.link = false;
                 w.audio = false;
+                w.disconnecting = true;
             }
         } else if (memberIs(fields, "Connect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.connects += 1;
             if (w.silent) continue;
-            // As BlueZ does: `Connect` on a link that is already up is refused.
-            if (w.refuses or w.link) kind = 3 else {
+            if (w.disconnecting) {
+                w.busy_connects += 1;
+                kind = 3;
+                // As BlueZ does: `Connect` on a link that is already up is refused.
+            } else if (w.refuses or w.link) kind = 3 else {
                 w.link = true;
                 w.audio = true;
             }
@@ -450,21 +460,33 @@ test "a link without sound gets the audio profile connected" {
     try std.testing.expectEqual(0, w.disconnects);
 }
 
+// Replays the 2026-12-26 live churn: Disconnect was answered before profile services settled,
+// then an immediate Connect hit DISCONNECTING services and logged EBUSY every pass (Builder).
 test "a stale link whose audio profile refuses is torn down and rebuilt" {
     var w: World = .{ .link = true, .profile_refuses = true };
-    try std.testing.expectEqual(.connected, try passAgainst(&w, 4, reconcile.connect_s));
+    // The first pass tears the stale link down; it must not call Connect while BlueZ services
+    // are still DISCONNECTING (EBUSY). The next pass rebuilds it once they settled.
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 4, reconcile.connect_s));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expectEqual(0, w.connects);
+    try std.testing.expectEqual(0, w.busy_connects);
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.connects);
+    try std.testing.expectEqual(0, w.busy_connects);
     try std.testing.expectEqual(0, w.other);
 }
 
 test "a stale link whose audio profile never answers is torn down and rebuilt within budget" {
     var w: World = .{ .link = true, .profile_silent = true };
-    try std.testing.expectEqual(.connected, try passAgainst(&w, 4, 2));
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 4, 2));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expectEqual(0, w.connects);
+    try std.testing.expectEqual(0, w.busy_connects);
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, 2));
     try std.testing.expectEqual(1, w.connects);
+    try std.testing.expectEqual(0, w.busy_connects);
     try std.testing.expectEqual(0, w.other);
 }
 
@@ -484,18 +506,22 @@ test "a slow object tree reply plus a silent profile stays within the connect bu
         }
     };
     var w: World = .{ .link = true, .profile_silent = true, .look_delay_ms = 1500 };
-    var served = try io.concurrent(S.all, .{ io, &server, &w, 2 });
+    var served = try io.concurrent(S.all, .{ io, &server, &w, 3 });
     defer served.cancel(io) catch {};
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     const started = Io.Clock.Timestamp.now(io, .awake);
     try bluez.connect();
     const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
-    try served.await(io);
-    try std.testing.expect(w.link and w.audio);
     // One connect() is given connect_timeout_s in all, including the object-tree read.
     // Timeouts reset from now would allow 1.5 s look + 1 s profile + 1 s reset = 3.5 s.
     try std.testing.expect(elapsed_ms <= 2200);
+    try std.testing.expect(!w.link and !w.audio);
+    try std.testing.expectEqual(0, w.busy_connects);
+    try bluez.connect();
+    try served.await(io);
+    try std.testing.expect(w.link and w.audio);
+    try std.testing.expectEqual(0, w.busy_connects);
 }
 
 test "connecting sends only BlueZ calls, never anything that could move the default output" {
