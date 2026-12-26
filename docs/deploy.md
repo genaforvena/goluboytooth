@@ -49,23 +49,26 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 18:22Z:
-  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 18:21:54Z
-  `not-connected`; `stream-status` written 18:22:00Z with `link:"not-connected"`,
-  `speaker_sink:null`, `stream_sink:"544745"`, `linked:false`, `flowing:false`, `volume:null`,
-  `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 18:56Z:
+  the speaker was NOT connected (dropped at 2026-12-25 21:10:08Z): `link-status`
+  rewritten 18:56:55Z `not-connected`; `stream-status` written 18:57:00Z with
+  `link:"not-connected"`, `speaker_sink:null`, `stream_sink:null`, `linked:false`, `flowing:false`,
+  `volume:null`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
-  16:27:33Z, audio MainPID 1634890 since 2026-12-26 13:24:02Z, NRestarts=0); the receiver was
-  bound on UDP 47990 (`netaudio receive 0.0.0.0 47990`, pid 4094927, started 16:40:52Z, child
-  of the audio unit); default sink unchanged; speaker paired and bonded, `Connected: yes` and
-  `Connected: no` alternating over 18:22:10Z–18:22:46Z while BlueZ logged `a2dp-sink profile
-  connect failed ... Device or resource busy` every 9 s (also `a2dp-source`) and `wpctl status`
-  showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in
-  0.010 s with `netaudio: route not ready (speaker link is not connected or its status is
-  stale)`. The bridge journal shows
-  the speaker came up briefly at 16:40:51Z (`speaker: connected`, stream linked at volume 40%),
-  lost it at 16:41:03Z (`speaker sink lost; waiting for it to return`), and the connect loop
-  reported `UNKNOWN (unreachable)` at 16:41:13Z; nothing new since. Earlier checks: at 18:17Z
+  16:27:33Z, NRestarts=0; audio MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1); no
+  listener on UDP 47990 (`ss -lunp | grep ':47990'` empty); default sink unchanged; speaker
+  paired and bonded with `Connected: no` in 8 samples 5 s apart over 18:55:28Z–18:56:04Z;
+  `wpctl status` showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990`
+  exited 1 in 5.083 s with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
+  The bridge journal shows the 18:25:42Z `audio: stream sink-input vanished; restarting` and the
+  audio unit's restart at 18:33:24Z (main process SIGKILL at 18:33:18Z, NRestarts=1), with the
+  installed script matching `packaging/gbt-audio.sh` (`8000a09`); `bluetoothd` restarted at
+  18:30:04Z (pid 1216811), and its last A2DP failure was `a2dp-sink profile connect failed ...
+  Device or resource busy` at 18:50:31Z (no bluetoothd log entries after that before 18:56Z).
+  Earlier checks: at 18:22Z not connected (`link-status` rewritten 18:21:54Z, `stream-status` written
+  18:22:00Z, receiver bound pid 4094927 on UDP 47990, `Connected: yes`/`no` alternating,
+  `netaudio send` exited 1 in 0.010 s with `netaudio: route not ready (speaker link is not
+  connected or its status is stale)`); at 18:17Z
   the same not-connected state (`link-status` rewritten 18:17:47Z, `stream-status` written
   18:17:48Z, receiver bound, `Connected: no`); at 15:59Z
   no listener was on UDP 47990 and `netaudio send 127.0.0.1 47990` exited 1 after 5 s with
