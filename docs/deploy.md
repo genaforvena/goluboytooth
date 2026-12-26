@@ -49,9 +49,9 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 14:52Z:
-  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 14:52:19Z
-  `not-connected`; `stream-status` written 14:52:20Z with `link:"not-connected"`,
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 15:04Z:
+  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 15:04:39Z
+  `not-connected`; `stream-status` written 15:04:43Z with `link:"not-connected"`,
   `speaker_sink:null`, `stream_sink:null`, `linked:false`, `flowing:false`, `volume:null`,
   `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
@@ -59,17 +59,12 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   UDP 47990 (`ss -lunp | grep ':47990'` empty, because the audio unit was restarted at
   13:24:02Z with no speaker sink); default sink unchanged; speaker paired and bonded,
   `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 after 5 s
-  with `netaudio: hub unreachable or route not ready (no reply within 5s)`. The
-  connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z; the kernel logged
-  `Bluetooth: hci0: SCO packet for unknown connection handle 2/3` and bluetoothd logged a
-  `Hands-Free Voice gateway` disconnect at 21:10:08Z; the bridge logged `audio: speaker sink
-  lost; waiting for it to return` at 21:10:09Z and `audio: capture profile restore failed;
-  profile unreadable, not retrying` at 21:10:14Z. No new audio journal entries since 13:24:02Z.
-  Earlier checks: at 13:31Z the state was the same as now; at 13:19Z the receiver was still
-  bound (`netaudio` pid 3498441 on `0.0.0.0:47990`) and `netaudio send 127.0.0.1 47990`
-  exited 1 in 0.046 s with
+  with `netaudio: hub unreachable or route not ready (no reply within 5s)`. No new audio or
+  connect-loop journal entries since 13:24:02Z. Earlier checks: at 14:52Z and 13:31Z the state
+  was the same; at 13:19Z the receiver was still bound (`netaudio` pid 3498441 on `0.0.0.0:47990`)
+  and `netaudio send 127.0.0.1 47990` exited 1 in 0.046 s with
   `netaudio: route not ready (speaker link is not connected or its status is stale)`;
-  at 20:49Z the speaker was connected (`link-status` rewritten 20:49:28Z
+  at 20:49Z (2026-12-25) the speaker was connected (`link-status` rewritten 20:49:28Z
   `connected`, `stream-status` written 20:49:29Z, linked and flowing at volume 40 on speaker
   sink 2441010, `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on
   UDP 47990, both units active, default sink unchanged, battery 90%); at 20:39Z the same idle
