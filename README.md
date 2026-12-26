@@ -75,6 +75,13 @@ receive at the deadline instead of using a timed UDP receive (which Windows does
 the documented Windows send command can stream; playing from a real Windows PC remains an owner
 exercise (row 4.7).
 
+When the speaker sink is lost or the sink-input vanishes, the bridge restarts the playback
+pipeline: it stops both `netaudio receive` and `pw-play`, escalates to SIGKILL after one second
+when either ignores SIGTERM (live `pw-play` was seen with SIGTERM blocked), and reaps both
+before retrying, so a stuck player cannot wedge the bridge or leave the receiver bound to the
+UDP port. Replay it with
+`zig test src/root.zig --test-filter "a vanished sink-input with a player that ignores TERM is killed and restarted"`.
+
 The 24-hour link baseline is recorded in [the report](docs/baseline-report.md). No recording has
 been made since 2026-12-17 07:16Z, so the link's history after that is mostly UNKNOWN:
 `bluetoothctl info "$(jq -r .speaker.address ~/.config/goluboytooth/devices.json)"` shows whether the speaker is

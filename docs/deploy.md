@@ -182,7 +182,8 @@ returns, or restarts the pipeline if the move fails or the sink-input vanishes. 
 pipeline stops both `netaudio receive` and `pw-play`, escalates to SIGKILL after one second
 when either ignores SIGTERM (live `pw-play` was observed with SIGTERM blocked and pending), and
 reaps both before the next attempt, so a stuck player can neither wedge the bridge nor leave
-the receiver bound to the UDP port.
+the receiver bound to the UDP port. Reproduce it with
+`zig test src/root.zig --test-filter "a vanished sink-input with a player that ignores TERM is killed and restarted"`.
 The bridge also publishes `~/.config/goluboytooth/stream-status` (`GBT_STREAM_STATUS` overrides
 the path) as one JSON object, atomically replaced by writing a sibling temp file and renaming it
 into place on every verify pass and whenever an attempt fails or the speaker sink is missing.
