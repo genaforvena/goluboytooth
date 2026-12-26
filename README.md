@@ -7,7 +7,7 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-26 13:19Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-26 13:31Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z, the connect loop logging `speaker: UNKNOWN (unreachable)`
 from 14:51:59Z). At the 21:10Z drop the kernel logged `Bluetooth: hci0: SCO packet for unknown
@@ -17,18 +17,20 @@ and `audio: capture profile restore failed; profile unreadable, not retrying` (2
 the connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z. `link-status` says
 `not-connected`, `bluetoothctl info "$(jq -r .speaker.address ~/.config/goluboytooth/devices.json)"` says
 `Connected: no` (paired and bonded), and
-`stream-status` stays fresh with `link:"not-connected"`, `speaker_sink:null`, `linked:false`,
-`flowing:false`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`
-and the stream on the default S/PDIF sink (`544745`). The Bose is Mishe's voice in the house
+`stream-status` stays fresh with `link:"not-connected"`, `speaker_sink:null`, `stream_sink:null`, `linked:false`,
+`flowing:false`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`.
+The Bose is Mishe's voice in the house
 and Mishe's `speaker` role (tauftauf plant) speaks and acknowledges through the gbt hub with
 `netaudio send` while `~/.config/goluboytooth/link-status` says `connected`. While the speaker
 sink is absent the hub either has no UDP receiver (if the bridge has had no speaker sink since it
 started: `ss -lunp | grep ':47990'` is empty and `netaudio send` times out with `netaudio: hub
 unreachable or route not ready (no reply within 5s)`), or the receiver is still bound from
 before the drop and answers NOT-READY (`netaudio send` exits 1 at once with `netaudio: route
-not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 13:19Z the
-second case held: `netaudio` pid 3498441 was listening on `0.0.0.0:47990` and `netaudio send
-127.0.0.1 47990` printed the route-not-ready line and exited 1 in 0.046 s. The unit stays active
+not ready (speaker link is not connected or its status is stale)`). At 2026-12-26 13:31Z the
+first case held: the audio unit was restarted at 13:24:02Z with no speaker sink, so
+`ss -lunp | grep ':47990'` was empty and `netaudio send 127.0.0.1 47990` printed
+`netaudio: hub unreachable or route not ready (no reply within 5s)` and exited 1 after 5.03 s.
+The unit stays active
 and `stream-status` stays fresh with `error:"no_speaker_sink"`. The capture listener attaches in
 short sessions: `audio_listener.py` (a tauftauf plant process) opens and closes
 `~/.config/goluboytooth/capture.fifo`, the bridge switches the card to `headset-head-unit-cvsd`
@@ -101,22 +103,24 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 13:19Z the speaker was
-not connected: `link-status` rewritten 13:19:51Z `not-connected`; `stream-status` written
-13:19:52Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
-`volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:"544745"`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-26 13:31Z the speaker was
+not connected: `link-status` rewritten 13:31:26Z `not-connected`; `stream-status` written
+13:31:27Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`,
 `capture_error:null`, `capture_rms:null`; both units active (connect loop `goluboytooth.service`
-MainPID 2407633 since 2026-12-24 16:27:33Z, audio `goluboytooth-audio.service` MainPID 3498396
-since 2026-12-25 17:37:22Z, NRestarts=0); `ss -lunp | grep ':47990'` showed `netaudio` pid
-3498441 listening on `0.0.0.0:47990`; default sink unchanged (the S/PDIF output);
+MainPID 2407633 since 2026-12-24 16:27:33Z, audio `goluboytooth-audio.service` MainPID 1634890
+since 2026-12-26 13:24:02Z, NRestarts=0); `ss -lunp | grep ':47990'` showed no listener; default
+sink unchanged (the S/PDIF output);
 `bluetoothctl info` showed the speaker paired and bonded, `Connected: no`; persisted volume 40;
-`netaudio send 127.0.0.1 47990` exited 1 in 0.046 s with `netaudio: route not ready (speaker
-link is not connected or its status is stale)`. The connect loop's history since the capture
+`netaudio send 127.0.0.1 47990` exited 1 in 5.03 s with `netaudio: hub unreachable or route not
+ready (no reply within 5s)`. The connect loop's history since the capture
 stopped at 2026-12-17 07:16Z is mostly UNKNOWN; the journal shows the link gaps listed above.
-Earlier checks are in git history: at 20:49Z the speaker was connected (`linked:true`,
-`flowing:true`, `volume:40`, speaker sink 2441010, battery 90%); at 20:39Z the same idle state on
-speaker sink 2436520; at 15:57Z a capture listener was attached
+Earlier checks are in git history: at 13:19Z the receiver was still bound (`netaudio` pid 3498441
+on `0.0.0.0:47990`) and `netaudio send 127.0.0.1 47990` exited 1 in 0.046 s with `netaudio:
+route not ready (speaker link is not connected or its status is stale)`; at 20:49Z the speaker
+was connected (`linked:true`, `flowing:true`, `volume:40`, speaker sink 2441010, battery 90%);
+at 20:39Z the same idle state on speaker sink 2436520; at 15:57Z a capture listener was attached
 (`card_profile:"headset-head-unit-cvsd"`, `capture_flowing:true`, `capture_rms:85`,
 `capture_nonzero_share:98`); at 08:15Z the outage was seen (`link-status` `not-connected`,
 `error:"no_speaker_sink"`, `Connected: no`, `netaudio send` exited 1 after 5 s).
