@@ -279,6 +279,56 @@ test "connected is only claimed from an observation" {
     try std.testing.expectEqual(.unknown, pass(&gone, true));
 }
 
+test "a stale link torn down at the full budget still connects a reachable speaker within 30 seconds" {
+    // Worst case: the speaker becomes reachable just as the pass starts, but BlueZ still reports
+    // a stale link whose audio profile refuses. The teardown pass spends the whole connect budget
+    // and fails; then come the pause and a fresh pass. Because a failed connect skips the second
+    // observation, the report lands 29 s after the speaker became reachable.
+    const Stale = struct {
+        now: u32 = 0,
+        stale: bool = true,
+        connected: bool = false,
+        reachable_at: u32 = observe_s,
+        reported_at: ?u32 = null,
+        stop_at: u32 = 200,
+
+        fn wanted(_: *@This()) !bool {
+            return true;
+        }
+        fn report(f: *@This(), status: Status) !void {
+            if (status == .connected and f.reported_at == null) f.reported_at = f.now;
+        }
+        fn observe(f: *@This()) !Observed {
+            f.now += observe_s;
+            return .{ .powered = true, .bonded = true, .connected = f.connected };
+        }
+        fn connect(f: *@This()) !void {
+            const started = f.now;
+            f.now += connect_s;
+            if (f.stale) {
+                f.stale = false;
+                return error.Retry;
+            }
+            if (started < f.reachable_at) return error.PageTimeout;
+            f.connected = true;
+        }
+        fn sleep(f: *@This(), seconds: u32) !void {
+            f.now += seconds;
+            if (f.now >= f.stop_at) return error.Stop;
+        }
+    };
+    for (observe_s..100) |at| {
+        var f: Stale = .{ .reachable_at = @intCast(at) };
+        run(&f);
+        try std.testing.expect(f.reported_at != null);
+        try std.testing.expect(f.reported_at.? - f.reachable_at <= 30);
+    }
+    var worst: Stale = .{};
+    run(&worst);
+    try std.testing.expectEqual(observe_s + connect_s + interval_s + observe_s + connect_s + observe_s, worst.reported_at.?);
+    try std.testing.expectEqual(29, worst.reported_at.? - worst.reachable_at);
+}
+
 test "a speaker that never answers is tried at most once per pause, and never called connected" {
     const hour = 3600;
     // Failing at once or only at the deadline, and a connect that claims success.

@@ -86,6 +86,9 @@ pub const Bluez = struct {
             .interface = "org.bluez.Device1",
             .member = "Disconnect",
         }, b.buf) catch {};
+        // Fail this pass so the caller does not spend another 2 s observing a link we just tore
+        // down. That keeps a stale-link teardown within the 30 s budget from the try's start.
+        return error.Retry;
     }
 
     pub fn sleep(b: *Bluez, seconds: u32) !void {
@@ -466,7 +469,7 @@ test "a stale link whose audio profile refuses is torn down and rebuilt" {
     var w: World = .{ .link = true, .profile_refuses = true };
     // The first pass tears the stale link down; it must not call Connect while BlueZ services
     // are still DISCONNECTING (EBUSY). The next pass rebuilds it once they settled.
-    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 4, reconcile.connect_s));
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 3, reconcile.connect_s));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(1, w.disconnects);
     try std.testing.expectEqual(0, w.connects);
@@ -479,7 +482,7 @@ test "a stale link whose audio profile refuses is torn down and rebuilt" {
 
 test "a stale link whose audio profile never answers is torn down and rebuilt within budget" {
     var w: World = .{ .link = true, .profile_silent = true };
-    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 4, 2));
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 3, 2));
     try std.testing.expectEqual(1, w.profile_connects);
     try std.testing.expectEqual(1, w.disconnects);
     try std.testing.expectEqual(0, w.connects);
@@ -511,7 +514,7 @@ test "a slow object tree reply plus a silent profile stays within the connect bu
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     const started = Io.Clock.Timestamp.now(io, .awake);
-    try bluez.connect();
+    try std.testing.expectError(error.Retry, bluez.connect());
     const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
     // One connect() is given connect_timeout_s in all, including the object-tree read.
     // Timeouts reset from now would allow 1.5 s look + 1 s profile + 1 s reset = 3.5 s.
@@ -527,7 +530,7 @@ test "a slow object tree reply plus a silent profile stays within the connect bu
 test "connecting sends only BlueZ calls, never anything that could move the default output" {
     for ([_]World{ .{}, .{ .link = true }, .{ .link = true, .profile_refuses = true } }) |start| {
         var w = start;
-        _ = try passAgainst(&w, if (start.profile_refuses) 4 else 3, reconcile.connect_s);
+        _ = try passAgainst(&w, 3, reconcile.connect_s);
         try std.testing.expectEqual(0, w.other);
     }
 }
