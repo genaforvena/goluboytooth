@@ -49,15 +49,15 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 12:56Z:
-  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 12:56:15Z
-  `not-connected`; `stream-status` written 12:56:19Z with `link:"not-connected"`,
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 13:19Z:
+  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 13:19:51Z
+  `not-connected`; `stream-status` written 13:19:52Z with `link:"not-connected"`,
   `speaker_sink:null`, `stream_sink:"544745"`, `linked:false`, `flowing:false`, `volume:null`,
   `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
   16:27:33Z, audio MainPID 3498396 since 2026-12-25 17:37:22Z, NRestarts=0); `netaudio` pid
   3498441 still listening on UDP 47990; default sink unchanged; speaker paired and bonded,
-  `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 0.035 s
+  `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 0.046 s
   with `netaudio: route not ready (speaker link is not connected or its status is stale)`. The
   connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z; the kernel logged
   `Bluetooth: hci0: SCO packet for unknown connection handle 2/3` and bluetoothd logged a
@@ -354,10 +354,11 @@ then streams and exits 0 at EOF. Failure exits 1 with one stderr line:
 
 An invalid PORT (on `send` or `receive`) or receive ADDR prints the usage line
 `usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE`
-and exits 3. A port is 1 to 65535 (0 is refused on both `send` and `receive`). An invalid or
+and exits 3. On `send` the PORT argument is optional and defaults to 47990; a port is 1 to 65535
+(0 is refused on both `send` and `receive`). An invalid or
 unresolvable HOST on `send` is not a usage error: it exits 1 with
 `netaudio: invalid or unresolvable HOST` (listed above). `netaudio volume` with a value that is
-not an integer from 0 to 100 prints `netaudio: volume must be an integer from 0 to 100` on
+not an integer from 0 to 100 (no leading zeros) prints `netaudio: volume must be an integer from 0 to 100` on
 stderr and exits 2; if the volume file cannot be written it prints
 `netaudio: cannot write volume file: <error>` and exits 2.
 
