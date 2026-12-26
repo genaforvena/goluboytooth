@@ -49,15 +49,15 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   deadline, including reading BlueZ's object tree, so a slow reply cannot push a pass past the
   budget. It ran against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 00:46Z:
-  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 00:46:28Z
-  `not-connected`; `stream-status` written 00:46:32Z with `link:"not-connected"`,
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 01:32Z:
+  the speaker was NOT connected (dropped at 21:10:08Z): `link-status` rewritten 01:32:55Z
+  `not-connected`; `stream-status` written 01:32:55Z with `link:"not-connected"`,
   `speaker_sink:null`, `stream_sink:"544745"`, `linked:false`, `flowing:false`, `volume:null`,
   `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
   16:27:33Z, audio MainPID 3498396 since 2026-12-25 17:37:22Z, NRestarts=0); `netaudio` pid
   3498441 still listening on UDP 47990; default sink unchanged; speaker paired and bonded,
-  `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 0.001 s
+  `Connected: no`; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 0.00 s
   with `netaudio: route not ready (speaker link is not connected or its status is stale)`. The
   connect loop logged `speaker: UNKNOWN (unreachable)` at 21:10:13Z; the kernel logged
   `Bluetooth: hci0: SCO packet for unknown connection handle 2/3` and bluetoothd logged a
