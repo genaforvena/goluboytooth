@@ -172,10 +172,11 @@ names a test for each row.
 `tools/install-hub.sh` installs the connect loop and the audio receiver on the hub; other
 computers run `netaudio send HUB_IP 47990` on raw stereo s16le 48 kHz audio. A receiver that
 cannot bind its port or address exits 1 with one line on stderr:
-`netaudio: cannot bind the receive address (in use or unavailable)`. An invalid receive address
-or port (on `send` or `receive`; a port is 1 to 65535, so 0 is refused too) prints the usage
+`netaudio: cannot bind the receive address (in use or unavailable)`. An invalid PORT (on `send`
+or `receive`; a port is 1 to 65535, so 0 is refused too) or receive ADDR prints the usage
 line and exits 3; `netaudio send` with an invalid HOST exits 1 with
-`netaudio: invalid or unresolvable HOST`.
+`netaudio: invalid or unresolvable HOST`, and `netaudio volume` with a value outside 0..100
+exits 2 with `netaudio: volume must be an integer from 0 to 100`.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row
