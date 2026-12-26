@@ -21,8 +21,13 @@ pub const Bluez = struct {
     buf: []u8,
     bus: []const u8 = dbus.system_bus,
     connect_timeout_s: i64 = reconcile.connect_s,
+    /// When the current pass's observation started. A pass that finds a stale link and tears it
+    /// down must finish observe + teardown within one connect budget (`reconcile.connect_s`), so
+    /// the next pass still fits the 30 s budget.
+    pass_started: ?Io.Clock.Timestamp = null,
 
     pub fn observe(b: *Bluez) !reconcile.Observed {
+        b.pass_started = Io.Clock.Timestamp.now(b.io, .awake);
         var c: dbus.Connection = try .open(b.io, b.bus, reconcile.observe_s, b.buf);
         defer c.close();
         return (try b.look(&c)).observed;
@@ -30,10 +35,10 @@ pub const Bluez = struct {
 
     pub fn connect(b: *Bluez) !void {
         // A link that BlueZ still reports as connected can be stale (the speaker went away;
-        // ConnectProfile then fails with Host is down). The whole connect gets one deadline:
-        // the audio-profile attempt may use at most its first half, leaving the rest to tear
-        // the link down and rebuild it. Resetting the deadline from now would let a slow
-        // object-tree read push the pass past the connect budget.
+        // ConnectProfile then fails with Host is down). The connect gets one deadline, and a
+        // stale-link teardown counts against a deadline that starts with the pass's observation:
+        // observing and tearing down together may spend at most connect_timeout_s, so the next
+        // pass still fits the 30 s budget.
         const total_s = @max(1, b.connect_timeout_s);
         const started = Io.Clock.Timestamp.now(b.io, .awake);
         const deadline = started.addDuration(.{ .raw = .fromSeconds(total_s), .clock = .awake });
@@ -41,11 +46,21 @@ pub const Bluez = struct {
             .raw = .fromSeconds(@min(total_s, @max(1, @divTrunc(total_s, 2)))),
             .clock = .awake,
         });
+        // The look can be the first half of a teardown, so it is bounded by the pass deadline
+        // too: a stale link must still have time to be disconnected after a slow object tree.
+        // A connect that finds the link down gets the full budget from its own start.
+        const pass_deadline = blk: {
+            if (b.pass_started) |from| {
+                const end = from.addDuration(.{ .raw = .fromSeconds(reconcile.teardown_s), .clock = .awake });
+                if (end.compare(.lt, deadline)) break :blk end;
+            }
+            break :blk deadline;
+        };
         var path_buf: [256]u8 = undefined;
         var path_len: usize = 0;
 
         const reset = blk: {
-            var c: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
+            var c: dbus.Connection = try .openUntil(b.io, b.bus, pass_deadline, b.buf);
             defer c.close();
             const found = try b.look(&c);
             // The path points into `buf`, which the next reply overwrites.
@@ -54,6 +69,7 @@ pub const Bluez = struct {
             @memcpy(path_buf[0..path.len], path);
             path_len = path.len;
             if (!found.link) {
+                c.setDeadline(deadline);
                 _ = try c.call(.{
                     .destination = "org.bluez",
                     .path = path_buf[0..path_len],
@@ -63,7 +79,7 @@ pub const Bluez = struct {
                 return;
             }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
-            c.setDeadline(profile_deadline);
+            c.setDeadline(if (profile_deadline.compare(.lt, pass_deadline)) profile_deadline else pass_deadline);
             _ = c.call(.{
                 .destination = "org.bluez",
                 .path = path_buf[0..path_len],
@@ -75,7 +91,7 @@ pub const Bluez = struct {
         };
         if (!reset) return;
 
-        var r: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
+        var r: dbus.Connection = try .openUntil(b.io, b.bus, pass_deadline, b.buf);
         defer r.close();
         // BlueZ replies to Disconnect before its profile disconnect callbacks settle; a Connect
         // now hits services still DISCONNECTING and fails with EBUSY. The next pass re-observes

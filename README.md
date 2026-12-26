@@ -167,7 +167,8 @@ has the hub install, the client commands (including Windows) and the hardware ch
   transport, the loop asks for the A2DP profile within the first half of that deadline. If
   that fails or does not answer in time, it disconnects the link and rebuilds it on the next
   pass instead of retrying a stale `Connected` state forever or racing BlueZ services that are
-  still disconnecting, so a slow BlueZ reply cannot stretch a pass past the budget (see
+  still disconnecting; the observation and that teardown share the same 10-second budget from
+  the observation's start, so a slow BlueZ reply cannot stretch a pass past the budget (see
   [Deploying](docs/deploy.md)). `goluboytooth --once
   DEVICES.json [STATUS_FILE]` prints the state and exits after one pass (exit 1 if `STATUS_FILE`
   cannot be written or `DEVICES.json` cannot be read or parsed; an unreadable site file leaves

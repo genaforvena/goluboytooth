@@ -15,11 +15,16 @@ pub const connect_s = 10;
 /// Pause between passes.
 pub const interval_s = 5;
 
-// The worst case: the speaker comes into range just after a try started. That try fails, then come
-// the pause and a pass that observes, connects and observes again.
+// The worst case: a failed try finishes in one connect budget (a stale-link teardown shares it
+// with the pass's observation, a connect that fails for reachability is given the same 10 s),
+// then come the pause and a pass that observes, connects and observes again.
 comptime {
     std.debug.assert(connect_s + interval_s + observe_s + connect_s + observe_s <= 30);
 }
+
+/// The longest a pass may spend observing and then tearing down a stale link; the teardown
+/// deadline starts with the observation, not with the connect call.
+pub const teardown_s = connect_s;
 
 pub const Observed = struct {
     powered: bool,
@@ -280,15 +285,16 @@ test "connected is only claimed from an observation" {
 }
 
 test "a stale link torn down at the full budget still connects a reachable speaker within 30 seconds" {
-    // Worst case: the speaker becomes reachable just as the pass starts, but BlueZ still reports
-    // a stale link whose audio profile refuses. The teardown pass spends the whole connect budget
-    // and fails; then come the pause and a fresh pass. Because a failed connect skips the second
-    // observation, the report lands 29 s after the speaker became reachable.
+    // Worst case: the speaker is already reachable when the pass starts, but BlueZ still
+    // reports a stale link whose audio profile refuses. The observation and teardown share the
+    // connect budget from the observation's start (reconcile.teardown_s), so the teardown pass
+    // finishes 10 s after it started; then come the pause and a fresh pass that observes,
+    // connects and observes. The report lands 29 s after the speaker became reachable.
     const Stale = struct {
         now: u32 = 0,
         stale: bool = true,
         connected: bool = false,
-        reachable_at: u32 = observe_s,
+        reachable_at: u32 = 0,
         reported_at: ?u32 = null,
         stop_at: u32 = 200,
 
@@ -304,11 +310,14 @@ test "a stale link torn down at the full budget still connects a reachable speak
         }
         fn connect(f: *@This()) !void {
             const started = f.now;
-            f.now += connect_s;
             if (f.stale) {
+                // The teardown deadline starts with the pass's observation, while the
+                // observation has already spent observe_s of the teardown budget.
+                f.now += teardown_s - observe_s;
                 f.stale = false;
                 return error.Retry;
             }
+            f.now += connect_s;
             if (started < f.reachable_at) return error.PageTimeout;
             f.connected = true;
         }
@@ -317,7 +326,7 @@ test "a stale link torn down at the full budget still connects a reachable speak
             if (f.now >= f.stop_at) return error.Stop;
         }
     };
-    for (observe_s..100) |at| {
+    for (0..100) |at| {
         var f: Stale = .{ .reachable_at = @intCast(at) };
         run(&f);
         try std.testing.expect(f.reported_at != null);
@@ -325,7 +334,7 @@ test "a stale link torn down at the full budget still connects a reachable speak
     }
     var worst: Stale = .{};
     run(&worst);
-    try std.testing.expectEqual(observe_s + connect_s + interval_s + observe_s + connect_s + observe_s, worst.reported_at.?);
+    try std.testing.expectEqual(teardown_s + interval_s + observe_s + connect_s + observe_s, worst.reported_at.?);
     try std.testing.expectEqual(29, worst.reported_at.? - worst.reachable_at);
 }
 
