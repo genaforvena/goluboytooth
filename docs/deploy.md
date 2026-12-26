@@ -52,23 +52,26 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   tearing down finish within 10 s and a slow reply cannot push a pass past the budget. It ran
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 20:38Z:
+  the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 21:57Z:
   the speaker was NOT connected (dropped at 2026-12-25 21:10:08Z): `link-status`
-  rewritten 20:38:22Z `not-connected`; `stream-status` written 20:38:24Z with
+  rewritten 21:57:52Z `not-connected`; `stream-status` written 21:57:57Z with
   `link:"not-connected"`, `speaker_sink:null`, `stream_sink:null`, `linked:false`, `flowing:false`,
   `volume:null`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
   16:27:33Z, NRestarts=0; audio MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1); no
   listener on UDP 47990 (`ss -lunp | grep ':47990'` empty); default sink unchanged; speaker
-  paired and bonded with `Connected` flapping between `yes` and `no` in 8 samples 5 s apart over
-  20:37:44Z–20:38:20Z (`no`, four `yes`, `no`, `yes`, `no`), 0 `MediaTransport1` objects;
-  `wpctl status` showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990`
-  exited 1 in 5.054 s with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
-  `bluetoothd` (pid 1216811, restarted 18:30:04Z) logged `a2dp-sink profile connect failed ...
-  Device or resource busy` 852 times since 20:00Z (latest 20:37:46Z), plus `a2dp-source profile
-  connect failed` and `Hands-Free Voice gateway ... getpeername: Transport endpoint is not
-  connected (107)` / `Host is down` lines; the user units logged nothing since 18:56Z.
-  Earlier checks: at 19:33Z not connected, `Connected` flapping in 8 samples over 19:32:27Z–19:33:02Z
+  paired and bonded with `Connected: no` in all 8 samples 5 s apart over 21:57:57Z–21:58:32Z,
+  0 `MediaTransport1` objects; `wpctl status` showed no bluez sink; persisted volume 40;
+  `netaudio send 127.0.0.1 47990` exited 1 in 5.035 s with `netaudio: hub unreachable or route
+  not ready (no reply within 5s)`. `bluetoothd` (pid 1216811, restarted 18:30:04Z) logged
+  `a2dp-sink profile connect failed ... Device or resource busy` 890 times from 20:38:04Z to
+  21:17:51Z and none since 21:18Z (only `Unable to get Hands-Free Voice gateway SDP record: Host
+  is down` lines); the user units logged nothing since 18:56Z.
+  Earlier checks: at 20:38Z not connected (`link-status` rewritten 20:38:22Z `not-connected`,
+  `stream-status` written 20:38:24Z, same fields; `Connected` flapping between `yes` and `no` in
+  8 samples 5 s apart over 20:37:44Z–20:38:20Z (`no`, four `yes`, `no`, `yes`, `no`), 0
+  `MediaTransport1` objects; `bluetoothd` logged `a2dp-sink profile connect failed ... Device or
+  resource busy` 852 times since 20:00Z, latest 20:37:46Z); at 19:33Z not connected, `Connected` flapping in 8 samples over 19:32:27Z–19:33:02Z
   (`no`, five `yes`, `no`, `yes`, `no`), `link-status` rewritten 19:33:41Z `not-connected`,
   `stream-status` written 19:33:15Z; at 18:56Z not connected, `Connected: no` in all 8 samples 5 s apart over
   18:55:28Z–18:56:04Z, no bluetoothd A2DP attempt after 18:50:31Z, no listener on UDP 47990,
