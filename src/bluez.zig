@@ -118,7 +118,16 @@ pub const Bluez = struct {
             .member = "Disconnect",
         }, b.buf) catch {};
         if (stuck_reset) {
-            r.setDeadline(deadline);
+            // The refused Connect was not a live attempt: BlueZ answered InProgress because an
+            // earlier attempt was stuck. After Disconnect, the retry is the real connect attempt
+            // and gets its own connect budget; sharing the refused call's deadline cuts off a
+            // slow but valid retry (breaker attack 2026-12-26: 0.9 s InProgress reply plus a
+            // 9.5 s Connect).
+            const retry_deadline = Io.Clock.Timestamp.now(b.io, .awake).addDuration(.{
+                .raw = .fromSeconds(total_s),
+                .clock = .awake,
+            });
+            r.setDeadline(retry_deadline);
             _ = r.call(.{
                 .destination = "org.bluez",
                 .path = path_buf[0..path_len],
@@ -415,16 +424,16 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
     const in = &reader.interface;
     var writer = stream.writer(io, &.{});
     const out = &writer.interface;
-    _ = try in.takeDelimiterInclusive('\n');
-    try out.writeAll("OK 0123\r\n");
-    _ = try in.takeDelimiterInclusive('\n');
+    _ = in.takeDelimiterInclusive('\n') catch return;
+    out.writeAll("OK 0123\r\n") catch return;
+    _ = in.takeDelimiterInclusive('\n') catch return;
     var serial: u32 = 0;
     while (true) {
         const fixed = (in.takeArray(16) catch return).*;
         serial += 1;
         const len = std.mem.alignForward(u32, std.mem.readInt(u32, fixed[12..16], .little), 8);
-        const fields = try in.take(len);
-        const sent = try in.take(std.mem.readInt(u32, fixed[4..8], .little));
+        const fields = in.take(len) catch return;
+        const sent = in.take(std.mem.readInt(u32, fixed[4..8], .little)) catch return;
         var reply: [2048]u8 = undefined;
         var body: [1024]u8 = undefined;
         var b: dbus.Builder = .{ .buf = &body };
@@ -502,7 +511,8 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         std.mem.writeInt(u32, reply[12..16], @intCast(r.len - 16), .little);
         try r.alignTo(8);
         try r.bytes(body[0..b.len]);
-        try out.writeAll(reply[0..r.len]);
+        // A client that hit its deadline closed the socket; that is not a server failure.
+        out.writeAll(reply[0..r.len]) catch return;
     }
 }
 
@@ -590,10 +600,11 @@ test "a connect stuck in progress is cleared and connects in the same pass" {
     try std.testing.expectEqual(0, w.other);
 }
 
-// Breaker attack 2026-12-26: a first Connect hangs to the deadline and leaves BlueZ stuck in
+// Breaker attacks 2026-12-26: a first Connect hangs to the deadline and leaves BlueZ stuck in
 // progress; clearing it must not add an extra pass and pause past the 30 s budget. The fake's
 // delays fill the allowed observation and connect budgets (connect_timeout_s is scaled to keep
-// the test short; the budget formula is the same).
+// the test short; the budget formula is the same). The InProgress reply is also slow, so the
+// retry Connect must get its own deadline instead of the refused call's.
 test "a Connect timeout that leaves BlueZ stuck still connects within the budget" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -611,15 +622,16 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
     };
     var w: World = .{
         .hang_connect = true,
-        .hang_connect_ms = 1500,
-        .look_delay_ms = 300,
-        .connect_delay_ms = 400,
+        .hang_connect_ms = 2500,
+        .look_delay_ms = 100,
+        .inprogress_delay_ms = 600,
+        .connect_delay_ms = 1700,
     };
     var served = try io.concurrent(S.forever, .{ io, &server, &w });
     defer served.cancel(io) catch {};
 
     var buf: [4096]u8 = undefined;
-    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 1 };
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     const Loop = struct {
         b: *Bluez,
         reported_at: ?Io.Clock.Timestamp = null,
@@ -650,11 +662,44 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
     try std.testing.expect(loop.reported_at != null);
     try std.testing.expect(w.link and w.audio);
     try std.testing.expectEqual(1, w.disconnects);
-    const elapsed_ms: i96 = @divTrunc(w.first_connect_at.?.durationTo(loop.reported_at.?).raw.nanoseconds, std.time.ns_per_ms);
+    const elapsed_ns: i96 = w.first_connect_at.?.durationTo(loop.reported_at.?).raw.nanoseconds;
     // One failed try (connect_timeout_s), the pause, then a pass that observes, connects and
     // observes again within one connect budget: ct + interval_s + observe_s + ct + observe_s.
-    const limit_ms: i96 = (@as(i96, bluez.connect_timeout_s) * 2 + reconcile.interval_s + 2 * reconcile.observe_s) * std.time.ns_per_ms;
-    try std.testing.expect(elapsed_ms <= limit_ms);
+    const limit_ns: i96 = (@as(i96, bluez.connect_timeout_s) * 2 + reconcile.interval_s + 2 * reconcile.observe_s) * std.time.ns_per_s;
+    try std.testing.expect(elapsed_ns <= limit_ns);
+}
+
+// Breaker attack 2026-12-26: a stuck Connect's InProgress reply is slow (0.6 s) and the retry
+// Connect is also slow (1.7 s) but inside the 2 s connect budget. Sharing the refused call's
+// deadline times the retry out at 2 s; the retry must get its own deadline and connect in the
+// same pass, or the extra pause and pass breaks the 30 s budget.
+test "a slow InProgress reply leaves the retry Connect its own deadline" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
+            for (0..n) |_| try serve(i, s, world);
+        }
+    };
+    var w: World = .{ .stuck = true, .inprogress_delay_ms = 600, .connect_delay_ms = 1700 };
+    var served = try io.concurrent(S.all, .{ io, &server, &w, 2 });
+    defer served.cancel(io) catch {};
+
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
+    try bluez.connect();
+    try served.await(io);
+    try std.testing.expectEqual(2, w.connects);
+    try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expect(w.link and w.audio);
+    try std.testing.expectEqual(0, w.other);
 }
 
 // Breaker attack 2026-12-26: a slow InProgress reply arrives after the observation-based

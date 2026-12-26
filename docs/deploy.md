@@ -52,7 +52,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   tearing down finish within 10 s and a slow reply cannot push a pass past the budget. If BlueZ
   refuses `Connect` because another attempt is stuck (`org.bluez.Error.InProgress` or
   `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop sends `Disconnect` on
-  the connect deadline and retries `Connect` in the same pass. It ran
+  the connect deadline and retries `Connect` in the same pass, with a fresh connect deadline for
+  the retry. It ran
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph. Last check 2026-12-26 21:57Z:

@@ -62,7 +62,9 @@ link and tears it down counts its observation and teardown against that same 10 
 from the observation's start, so it too finishes in 10 s and leaves the same 29 s for the speaker
 that is already in range when the pass starts. A `Connect` refused because an earlier attempt is
 stuck in the radio (`InProgress` or `Busy`, with the link still reported not connected) is
-cleared with `Disconnect` and retried in the same pass, on the connect deadline. The loop also
+cleared with `Disconnect` on the connect deadline and retried in the same pass; the retry is the
+live attempt and gets its own 10 s connect deadline, so a slow InProgress reply plus a slow
+retry still lands inside the 30 s budget. The loop also
 has to report the link within that
 time; a pass reports right after it finishes, so the worst case is 29 s. There is no room for a
 growing back-off: the fixed pause is the bound on retries. "Backed-off" therefore means no more
