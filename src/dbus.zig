@@ -245,6 +245,10 @@ pub const Connection = struct {
     stream: Io.net.Stream,
     deadline: Io.Timeout,
     serial: u32 = 0,
+    /// Error name of the last call that returned `error.CallFailed` (for example
+    /// `org.bluez.Error.InProgress`), or null when the last call succeeded. Points into the
+    /// caller's reply buffer, which must stay alive while this is read.
+    last_error: ?[]const u8 = null,
 
     /// Connect, authenticate and say Hello. Everything done on the connection, this included, must
     /// finish within `seconds`. `buf` is scratch space for the Hello reply.
@@ -317,9 +321,11 @@ pub const Connection = struct {
         try c.send("BEGIN\r\n");
     }
 
-    /// Make a call and wait for its reply, which lives in `buf`. An error reply is `error.CallFailed`.
+    /// Make a call and wait for its reply, which lives in `buf`. An error reply is `error.CallFailed`,
+    /// with its error name left in `last_error` (also in `buf`).
     pub fn call(c: *Connection, what: Call, buf: []u8) !Reply {
         c.serial += 1;
+        c.last_error = null;
         var out: [512]u8 = undefined;
         try c.send(try encodeCall(&out, c.serial, what));
         while (true) {
@@ -337,6 +343,7 @@ pub const Connection = struct {
             var fields: Cursor = .{ .data = rest[0..h.fields_len], .endian = h.endian };
             var reply_to: ?u32 = null;
             var sig: []const u8 = "";
+            var error_name: ?[]const u8 = null;
             while (fields.pos < fields.data.len) {
                 try fields.alignTo(8);
                 const code = try fields.byte();
@@ -345,10 +352,15 @@ pub const Connection = struct {
                     reply_to = try fields.uint32();
                 } else if (code == 8 and std.mem.eql(u8, value_type, "g")) {
                     sig = try fields.signature();
+                } else if (code == 4 and std.mem.eql(u8, value_type, "s")) {
+                    error_name = try fields.string();
                 } else try fields.skip(value_type);
             }
             if (reply_to != c.serial) continue;
-            if (h.kind == error_reply) return error.CallFailed;
+            if (h.kind == error_reply) {
+                c.last_error = error_name;
+                return error.CallFailed;
+            }
             return .{ .body = rest[@intCast(fields_end)..], .signature = sig, .endian = h.endian };
         }
     }

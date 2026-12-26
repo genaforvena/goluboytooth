@@ -70,12 +70,19 @@ pub const Bluez = struct {
             path_len = path.len;
             if (!found.link) {
                 c.setDeadline(deadline);
-                _ = try c.call(.{
+                _ = c.call(.{
                     .destination = "org.bluez",
                     .path = path_buf[0..path_len],
                     .interface = "org.bluez.Device1",
                     .member = "Connect",
-                }, b.buf);
+                }, b.buf) catch |err| {
+                    // A Connect already in progress never completes on its own, keeps
+                    // Device1.Connected false, and BlueZ refuses every new Connect with
+                    // org.bluez.Error.InProgress. Clear it with Disconnect like a stale link;
+                    // the next pass connects once the services have settled.
+                    if (err == error.CallFailed and inProgress(c.last_error)) break :blk true;
+                    return err;
+                };
                 return;
             }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
@@ -222,6 +229,13 @@ fn find(body: dbus.Cursor, address: []const u8) !Found {
 const speaker = "02:00:00" ++ ":" ++ "00:00:01";
 const device = "/org/bluez/hci0/dev_x";
 
+/// Whether a BlueZ error reply says another connection attempt is already in progress.
+fn inProgress(name: ?[]const u8) bool {
+    const n = name orelse return false;
+    return std.mem.eql(u8, n, "org.bluez.Error.InProgress") or
+        std.mem.eql(u8, n, "org.bluez.Error.Busy");
+}
+
 /// Whether a message's member is `name`. The header stores it as a length-prefixed string, so a
 /// whole match keeps `Connect` from matching `Disconnect` or `ConnectProfile`.
 fn memberIs(fields: []const u8, name: []const u8) bool {
@@ -244,6 +258,10 @@ const World = struct {
     /// The A2DP profile connect fails or is never answered while the old link is up.
     profile_refuses: bool = false,
     profile_silent: bool = false,
+    /// A previous reachability attempt is stuck in the radio (live 2026-12-26: HCI BT_CONFIG):
+    /// Device1.Connected stays false and Connect answers org.bluez.Error.InProgress until
+    /// Disconnect clears it.
+    stuck: bool = false,
     /// BlueZ answers the Disconnect call before profile disconnect callbacks settle; a Connect
     /// while any service is still DISCONNECTING is refused with EBUSY (BlueZ 5.72 service.c).
     disconnecting: bool = false,
@@ -385,6 +403,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         var b: dbus.Builder = .{ .buf = &body };
         var sig: []const u8 = "";
         var kind: u8 = 2;
+        var err_name: ?[]const u8 = null;
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
             if (w.look_delay_ms > 0) try io.sleep(.fromMilliseconds(w.look_delay_ms), .awake);
             // A later pass sees the link down; by then the profile disconnect callbacks settled.
@@ -400,7 +419,9 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
             } else if (w.profile_refuses or std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
         } else if (memberIs(fields, "Disconnect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.disconnects += 1;
-            if (!w.link) kind = 3 else {
+            if (w.stuck) {
+                w.stuck = false;
+            } else if (!w.link) kind = 3 else {
                 w.link = false;
                 w.audio = false;
                 w.disconnecting = true;
@@ -412,6 +433,9 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 w.busy_connects += 1;
                 kind = 3;
                 // As BlueZ does: `Connect` on a link that is already up is refused.
+            } else if (w.stuck) {
+                kind = 3;
+                err_name = "org.bluez.Error.InProgress";
             } else if (w.refuses or w.link) kind = 3 else {
                 w.link = true;
                 w.audio = true;
@@ -432,6 +456,12 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         try r.bytes(&.{8});
         try r.signature("g");
         try r.signature(sig);
+        if (err_name) |name| {
+            try r.alignTo(8);
+            try r.bytes(&.{4});
+            try r.signature("s");
+            try r.string(name);
+        }
         std.mem.writeInt(u32, reply[12..16], @intCast(r.len - 16), .little);
         try r.alignTo(8);
         try r.bytes(body[0..b.len]);
@@ -506,6 +536,23 @@ test "a stale link whose audio profile never answers is torn down and rebuilt wi
     try std.testing.expectEqual(.connected, try passAgainst(&w, 3, 2));
     try std.testing.expectEqual(1, w.connects);
     try std.testing.expectEqual(0, w.busy_connects);
+    try std.testing.expectEqual(0, w.other);
+}
+
+// Replays the 2026-12-26 live wedge: a previous connect attempt is stuck in the radio
+// (Device1.Connected=false, Connect answers org.bluez.Error.InProgress), so the stale-link
+// teardown never ran and every pass failed. Disconnect must clear it and the next pass connect.
+test "a connect stuck in progress is cleared and connects on the next pass" {
+    var w: World = .{ .stuck = true };
+    try std.testing.expectEqual(.unreachable_, try passAgainst(&w, 3, reconcile.connect_s));
+    try std.testing.expectEqual(1, w.connects);
+    try std.testing.expectEqual(1, w.disconnects);
+    try std.testing.expect(!w.stuck);
+    try std.testing.expect(!w.link and !w.audio);
+    try std.testing.expectEqual(0, w.other);
+    try std.testing.expectEqual(.connected, try passAgainst(&w, 3, reconcile.connect_s));
+    try std.testing.expectEqual(2, w.connects);
+    try std.testing.expect(w.link and w.audio);
     try std.testing.expectEqual(0, w.other);
 }
 
