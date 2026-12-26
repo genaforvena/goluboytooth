@@ -181,7 +181,9 @@ or `receive`; a port is 1 to 65535, so 0 is refused too) or receive ADDR prints 
 line and exits 3; `netaudio send` with an invalid HOST exits 1 with
 `netaudio: invalid or unresolvable HOST`, and `netaudio volume` with a value that is not an
 integer from 0 to 100 (no leading zeros) exits 2 with `netaudio: volume must be an integer from
-0 to 100`.
+0 to 100`. `netaudio meter LEVEL_FILE` copies stdin to stdout unchanged and writes the latest
+capture level to `LEVEL_FILE`; an unwritable `LEVEL_FILE` is silently ignored (exit 0), and a
+missing or extra argument prints the usage line and exits 3.
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

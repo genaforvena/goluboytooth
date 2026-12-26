@@ -365,6 +365,11 @@ unresolvable HOST on `send` is not a usage error: it exits 1 with
 not an integer from 0 to 100 (no leading zeros) prints `netaudio: volume must be an integer from 0 to 100` on
 stderr and exits 2; if the volume file cannot be written it prints
 `netaudio: cannot write volume file: <error>` and exits 2.
+`netaudio meter LEVEL_FILE` copies stdin to stdout unchanged and atomically replaces `LEVEL_FILE`
+with the latest half-second window's content level; if `LEVEL_FILE` cannot be written it is
+ignored and the command still copies and exits 0, so a failed meter write shows up only as a
+missing or stale level file. `netaudio meter` with no path or an extra argument prints the usage
+line and exits 3.
 
 The probe is a startup check; a link gap after audio starts is still buffered by the hub, so a
 short gap loses no audio and does not stop the sender.
