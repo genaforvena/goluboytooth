@@ -41,6 +41,8 @@ pub const Bluez = struct {
         var c: dbus.Connection = try .open(b.io, b.bus, reconcile.observe_s, b.buf);
         defer c.close();
         const found = try b.look(&c);
+        // A timed-out Connect whose radio attempt has completed is no longer pending.
+        if (found.link) b.pending_cancel = false;
         // The path points into `buf`, which the next reply overwrites.
         if (found.path) |path| {
             if (path.len > b.observed_path.len) return error.BadMessage;
@@ -94,6 +96,7 @@ pub const Bluez = struct {
                 b.observed_valid = false;
             } else {
                 const found = try b.look(&c);
+                if (found.link) b.pending_cancel = false;
                 // The path points into `buf`, which the next reply overwrites.
                 const path = found.path orelse return error.NoDevice;
                 if (path.len > path_buf.len) return error.BadMessage;
@@ -137,6 +140,7 @@ pub const Bluez = struct {
                     if (err == error.Timeout) b.pending_cancel = true;
                     return err;
                 };
+                b.pending_cancel = false;
                 return;
             }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
@@ -148,6 +152,7 @@ pub const Bluez = struct {
                 .member = "ConnectProfile",
                 .arg = audio_sink,
             }, b.buf) catch break :blk true;
+            b.pending_cancel = false;
             break :blk false;
         };
         if (!reset) return;
@@ -185,6 +190,7 @@ pub const Bluez = struct {
                 }
                 return error.Retry;
             };
+            b.pending_cancel = false;
             return;
         }
         // Fail this pass so the caller does not spend another 2 s observing a link we just tore
@@ -351,6 +357,8 @@ const World = struct {
     /// The first Connect hangs past the client's deadline, leaving the radio stuck in progress.
     hang_connect: bool = false,
     hang_connect_ms: u32 = 0,
+    /// The first Connect hangs past the client's deadline, then brings link and audio up.
+    late_link_ms: u32 = 0,
     /// Delay a successful Connect reply, as a slow controller can.
     connect_delay_ms: u32 = 0,
     /// Delay the InProgress error reply, after a stuck handle is already known.
@@ -518,6 +526,14 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         } else if (memberIs(fields, "Connect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.connects += 1;
             if (w.first_connect_at == null) w.first_connect_at = Io.Clock.Timestamp.now(io, .awake);
+            if (w.late_link_ms > 0) {
+                const delay = w.late_link_ms;
+                w.late_link_ms = 0;
+                try io.sleep(.fromMilliseconds(delay), .awake);
+                w.link = true;
+                w.audio = true;
+                return;
+            }
             if (w.hang_connect) {
                 // The client times out and closes; the controller still carries the attempt.
                 w.hang_connect = false;
@@ -768,9 +784,10 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
             .connects = 2,
             .disconnects = 1,
         },
-        // A Connect refused InProgress: Disconnect and the slow retry share the one deadline.
+        // A Connect refused InProgress: Disconnect and the slow retry share the one deadline,
+        // and the retry itself answers inside it (1.5 + 0.9 + 8.5 = 10.9 s < 11.5 s).
         .{
-            .world = .{ .stuck = true, .inprogress_delay_ms = 900, .connect_delay_ms = 9500, .look_delay_ms = 1500 },
+            .world = .{ .stuck = true, .inprogress_delay_ms = 900, .connect_delay_ms = 8500, .look_delay_ms = 1500 },
             .connects = 2,
             .disconnects = 1,
         },
@@ -805,6 +822,7 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
         var loop: Loop = .{ .b = &bluez };
         reconcile.run(&loop);
         const reported = loop.reported_at.?;
+        try std.testing.expect(!bluez.pending_cancel);
         try std.testing.expect(w.first_connect_at != null);
         try std.testing.expect(w.link and w.audio);
         try std.testing.expectEqual(0, w.other);
@@ -821,6 +839,49 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
         const from_connect_ns: i96 = w.first_connect_at.?.durationTo(reported).raw.nanoseconds;
         try std.testing.expect(from_connect_ns <= 45 * std.time.ns_per_s);
     }
+}
+
+// Breaker attack 2026-12-27: a Connect times out, then the radio finishes it and the link comes
+// up. Observing that link must retire the pending cancel; otherwise after the speaker drops,
+// the next link-down pass sends a needless Disconnect before Connect (and a failing Disconnect
+// can consume the whole connect budget).
+test "a late link retires the pending Connect cancel" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn forever(i: Io, s: *Io.net.Server, world: *World) !void {
+            while (true) try serve(i, s, world);
+        }
+    };
+    var w: World = .{ .late_link_ms = 2200 };
+    var served = try io.concurrent(S.forever, .{ io, &server, &w });
+    defer served.cancel(io) catch {};
+
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
+    try std.testing.expectEqual(reconcile.Status.unreachable_, reconcile.pass(&bluez, true));
+    try std.testing.expect(bluez.pending_cancel);
+    // The radio attempt finishes after the deadline, then an observation sees the link up.
+    try io.sleep(.fromMilliseconds(1500), .awake);
+    try std.testing.expect(w.link and w.audio);
+    const seen = try bluez.observe();
+    try std.testing.expect(seen.connected);
+    try std.testing.expect(!bluez.pending_cancel);
+    // The speaker drops: a link-down pass must Connect directly, not Disconnect first.
+    w.link = false;
+    w.audio = false;
+    try std.testing.expectEqual(reconcile.Status.connected, reconcile.pass(&bluez, true));
+    try std.testing.expectEqual(2, w.connects);
+    try std.testing.expectEqual(0, w.disconnects);
+    try std.testing.expect(w.link and w.audio);
+    try std.testing.expectEqual(0, w.other);
 }
 
 // Breaker attack 2026-12-26: a slow InProgress reply arrives after the observation-based

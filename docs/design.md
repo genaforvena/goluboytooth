@@ -65,12 +65,13 @@ stuck in the radio (`InProgress` or `Busy`, with the link still reported not con
 cleared with `Disconnect` and retried in the same pass; the refused call, the `Disconnect` and
 the retry all share the one 10 s connect deadline. A `Connect` that times out is cancelled with
 `Disconnect` before the next `Connect`, so a hung attempt does not make the next pass pay the
-InProgress reset. Each pass reads BlueZ's object tree once: `connect` reuses the pass's
-observation. A link-down `Connect` gets its own full 10 s deadline from the connect call's start;
-a preceding observation does not cut a slow valid attempt. So from the moment the speaker becomes
-reachable, a failed try has at most 10 s left, the pause is 5 s, and the next pass observes
-(2 s), connects (10 s) and observes again (2 s), finishing within 30 s (`reconcile.run` worst
-case: 29 s). The loop also has to report the link within that
+InProgress reset; when an observation sees the link up first, the timed-out attempt has completed
+and the cancel is no longer pending. Each pass reads BlueZ's object tree once: `connect` reuses
+the pass's observation. A link-down `Connect` gets its own full 10 s deadline from the connect
+call's start; a preceding observation does not cut a slow valid attempt. So from the moment the
+speaker becomes reachable, a failed try has at most 10 s left, the pause is 5 s, and the next
+pass observes (2 s), connects (10 s) and observes again (2 s), finishing within 30 s
+(`reconcile.run` worst case: 29 s). The loop also has to report the link within that
 time; a pass reports right after it finishes, so the worst case is 29 s. There is no room for a
 growing back-off: the fixed pause is the bound on retries. "Backed-off" therefore means no more
 than one try per pause, however fast BlueZ fails. A speaker that cannot be reached is shown as

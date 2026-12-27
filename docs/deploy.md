@@ -55,8 +55,9 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop sends `Disconnect` on
   the connect deadline and retries `Connect` in the same pass; the refused call, `Disconnect`
   and retry share one 10 s connect budget. A `Connect` that times out is cancelled with
-  `Disconnect` before the next `Connect`; `connect` reuses the pass's observation instead of
-  reading the object tree twice. It ran
+  `Disconnect` before the next `Connect`, unless an observation first sees the link up (the
+  attempt completed, so no cancel is pending); `connect` reuses the pass's observation instead
+  of reading the object tree twice. It ran
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph. Last check 2026-12-27
