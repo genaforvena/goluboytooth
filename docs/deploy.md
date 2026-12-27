@@ -69,16 +69,16 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph. Last check 2026-12-27
-  06:25Z: the speaker was NOT connected (dropped at 2026-12-26 21:10:08Z): `link-status`
-  rewritten 06:25:28Z `not-connected`; `stream-status` written 06:25:28Z with
+  06:39Z: the speaker was NOT connected (dropped at 2026-12-26 21:10:08Z): `link-status`
+  rewritten 06:39:18Z `not-connected`; `stream-status` written 06:39:28Z with
   `link:"not-connected"`, `speaker_sink:null`, `stream_sink:null`, `linked:false`, `flowing:false`,
   `volume:null`, `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
   `capture_flowing:false`; both units active (connect loop MainPID 2407633 since 2026-12-24
   16:27:33Z, NRestarts=0; audio MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1); no
   listener on UDP 47990 (`ss -lunp | grep ':47990'` empty); default sink unchanged; speaker
-  paired and bonded with `Connected: no` in all 8 samples 5 s apart over 06:24:16Z–06:24:52Z,
+  paired and bonded with `Connected: no` in all 8 samples 5 s apart over 06:37:47Z–06:38:22Z,
   0 `MediaTransport1` objects; `wpctl status` showed no bluez sink; persisted volume 40;
-  `netaudio send 127.0.0.1 47990` exited 1 in 5.00 s with `netaudio: hub unreachable or
+  `netaudio send 127.0.0.1 47990` exited 1 in 5.04 s with `netaudio: hub unreachable or
   route not ready (no reply within 5s)`.
   `bluetoothd` (pid 1216811, restarted 2026-12-26 18:30:04Z) logged `profile connect failed
   ... Device or resource busy` in four bursts: 890 times from 2026-12-26 20:38:04Z to 21:17:51Z
@@ -86,10 +86,16 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   and 830 `a2dp-source` from 23:24:28Z to 01:53:17Z, none from 01:53:18Z to 04:11:29Z,
   1006 more (717 `a2dp-sink`, 289 `a2dp-source`) from 04:11:30Z to 04:55:35Z, none from
   04:55:36Z to 06:09:56Z, and 266 more (189 `a2dp-sink`, 77 `a2dp-source`) from 06:09:57Z to
-  06:21:52Z (4966 in total since 20:42:18Z: 3544 `a2dp-sink`, 1422 `a2dp-source`);
+  06:21:52Z (5068 in total since 20:38:04Z: 3618 `a2dp-sink`, 1450 `a2dp-source`), none since;
   throughout it logs `Unable to get Hands-Free Voice gateway SDP record: Host is down` every
-  ~50 s (472 total since 20:42:18Z, latest 06:25:17Z).
-  Earlier checks (older snapshots; kept for the busy-error history): at 05:52Z not connected
+  ~50 s (492 total since 20:42:18Z, latest 06:41:58Z).
+  Earlier checks (older snapshots; earlier ones are in git history): at 06:25Z not connected
+  (`link-status` rewritten 06:25:28Z `not-connected`; `stream-status` written 06:25:28Z, same
+  fields; `Connected: no` in all 8 samples 5 s apart over 06:24:16Z–06:24:52Z, 0
+  `MediaTransport1` objects; `bluetoothd` logged 4966 busy failures in total since 20:42:18Z,
+  latest burst 266 from 06:09:57Z to 06:21:52Z, latest line 06:21:52Z, and 472 SDP `Host is
+  down` lines since 20:42:18Z, latest 06:25:17Z; `netaudio send 127.0.0.1 47990` exited 1 in
+  5.00 s); at 05:52Z not connected
   (`link-status` rewritten 05:51:57Z `not-connected`; `stream-status` written 05:50:43Z, same
   fields; `Connected: no` in all 8 samples 5 s apart over 05:50:53Z–05:51:28Z, 0
   `MediaTransport1` objects; `bluetoothd` logged 4700 busy failures in total since 20:42:18Z,
@@ -99,48 +105,15 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   fields; `Connected: no` in all 8 samples 5 s apart over 04:58:23Z–04:58:58Z, 0
   `MediaTransport1` objects; `bluetoothd` logged 4700 busy failures in total since 20:42:18Z,
   latest 04:55:35Z, and 381 SDP `Host is down` lines since 20:42:18Z, latest 04:59:06Z;
-  `netaudio send 127.0.0.1 47990` exited 1 in 5.03 s); at 03:22Z not connected
-  (`link-status` rewritten 03:22:00Z `not-connected`; `stream-status` written 03:22:00Z, same
-  fields; `Connected: no` in all 8 samples 5 s apart over 03:18:52Z–03:19:27Z, 0
-  `MediaTransport1` objects; `bluetoothd` logged no busy failures since 01:53:17Z and 313 SDP
-  `Host is down` lines since 20:42:18Z, latest 03:21:27Z; `netaudio send 127.0.0.1 47990`
-  exited 1 in 5.04 s); at 02:04Z not connected
-  (`link-status` rewritten 02:04:32Z `not-connected`; `stream-status` written 02:04:34Z, same
-  fields; `Connected: no` in all 8 samples 5 s apart over 02:03:55Z–02:04:30Z, 0
-  `MediaTransport1` objects; `bluetoothd` logged no busy failures since 01:53:17Z and 220 SDP
-  `Host is down` lines since 20:42:18Z, latest 02:04:27Z; `netaudio send 127.0.0.1 47990`
-  exited 1 in 5.044 s); at 01:24Z not connected
-  (`link-status` rewritten 01:23:56Z `not-connected`; `stream-status` written 01:24:03Z, same
-  fields; `Connected` flapping between `yes` and `no` in 8 samples 5 s apart over
-  01:22:47Z–01:23:23Z (six `yes`, two `no`), 0 `MediaTransport1` objects; `bluetoothd` logged
-  890 busy failures from 20:38:04Z to 21:17:51Z (636 `a2dp-sink`, 254 `a2dp-source`), none
-  from 21:18Z to 23:24:27Z, then 928 `a2dp-sink` and 371 `a2dp-source` from 23:24:28Z to
-  00:41:03Z, and 702 `a2dp-sink` and 280 `a2dp-source` from 00:41:04Z to 01:24:15Z (latest
-  01:24:14Z); `netaudio send 127.0.0.1 47990` exited 1 in 5.017 s); at 21:57Z not connected (`link-status` rewritten 21:57:52Z `not-connected`,
-  `stream-status` written 21:57:57Z, same fields; `Connected: no` in all 8 samples 5 s apart
-  over 21:57:57Z–21:58:32Z, 0 `MediaTransport1` objects; `bluetoothd` logged `profile
-  connect failed ... Device or resource busy` 890 times from 20:38:04Z to 21:17:51Z (636
-  `a2dp-sink`, 254 `a2dp-source`) and none
-  since 21:18Z); at 20:38Z not connected (`link-status` rewritten 20:38:22Z `not-connected`,
-  `stream-status` written 20:38:24Z, same fields; `Connected` flapping between `yes` and `no` in
-  8 samples 5 s apart over 20:37:44Z–20:38:20Z (`no`, four `yes`, `no`, `yes`, `no`), 0
-  `MediaTransport1` objects; `bluetoothd` logged `profile connect failed ... Device or
-  resource busy` 852 times since 20:00Z (606 `a2dp-sink`, 246 `a2dp-source`), latest 20:37:46Z); at 19:33Z not connected, `Connected` flapping in 8 samples over 19:32:27Z–19:33:02Z
-  (`no`, five `yes`, `no`, `yes`, `no`), `link-status` rewritten 19:33:41Z `not-connected`,
-  `stream-status` written 19:33:15Z; at 18:56Z not connected, `Connected: no` in all 8 samples 5 s apart over
-  18:55:28Z–18:56:04Z, no bluetoothd A2DP attempt after 18:50:31Z, no listener on UDP 47990,
-  `netaudio send` exited 1 in 5.083 s; at 18:22Z not connected (`link-status` rewritten 18:21:54Z, `stream-status` written
-  18:22:00Z, receiver bound pid 4094927 on UDP 47990, `Connected: yes`/`no` alternating,
-  `netaudio send` exited 1 in 0.010 s with `netaudio: route not ready (speaker link is not
-  connected or its status is stale)`); at 18:17Z
-  the same not-connected state (`link-status` rewritten 18:17:47Z, `stream-status` written
-  18:17:48Z, receiver bound, `Connected: no`); at 15:59Z
-  no listener was on UDP 47990 and `netaudio send 127.0.0.1 47990` exited 1 after 5 s with
+  `netaudio send 127.0.0.1 47990` exited 1 in 5.03 s); before that: at 03:22Z, 02:04Z,
+  01:24Z, 21:57Z and 20:38Z not connected (no busy failures from 21:18Z to 23:24:27Z and since
+  01:53:17Z at 03:22Z/02:04Z; `Connected` flapping at 01:24Z and 20:38Z); at 18:56Z not
+  connected with no new BlueZ attempt since 18:50:31Z; at 18:22Z and 13:19Z the receiver was
+  still bound on UDP 47990 and `netaudio send` exited 1 in 0.010 s / 0.046 s with
+  `netaudio: route not ready (speaker link is not connected or its status is stale)`; at
+  15:59Z no listener was on UDP 47990 and `netaudio send 127.0.0.1 47990` exited 1 after 5 s with
   `netaudio: hub unreachable or route not ready (no reply within 5s)`; at 15:21Z, 15:04Z, 14:52Z
-  and 13:31Z the not-connected state was the same; at 13:19Z the receiver was still bound
-  (`netaudio` pid 3498441 on `0.0.0.0:47990`) and `netaudio send 127.0.0.1 47990` exited 1 in
-  0.046 s with `netaudio: route not ready (speaker link is not connected or its status is
-  stale)`;
+  and 13:31Z the not-connected state was the same;
   at 20:49Z (2026-12-25) the speaker was connected (`link-status` rewritten 20:49:28Z
   `connected`, `stream-status` written 20:49:29Z, linked and flowing at volume 40 on speaker
   sink 2441010, `card_profile:"a2dp-sink"`, `capture_flowing:false`, `netaudio` listening on
