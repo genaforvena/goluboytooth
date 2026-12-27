@@ -63,11 +63,14 @@ from the observation's start, so it too finishes in 10 s and leaves the same 29 
 that is already in range when the pass starts. A `Connect` refused because an earlier attempt is
 stuck in the radio (`InProgress` or `Busy`, with the link still reported not connected) is
 cleared with `Disconnect` and retried in the same pass; the refused call, the `Disconnect` and
-the retry all share the one 10 s connect deadline. A retry still unanswered at that deadline may
-be landing in the radio, so it does not fail the pass into another pause: the pass's own
-post-connect observation polls within its 2 s observation budget until it sees the link or
-the budget ends, reports a link that came up just after the deadline as connected (or the
-link as not connected), and the pass stays inside the 29 s worst case. A
+the retry all share the one 10 s connect deadline. A retry that reached the radio and is
+still unanswered at that deadline may be landing, so it does not fail the pass into
+another pause: the pass's post-connect observation polls until it sees the link or the
+pass's observe + connect + observe budget ends (using whatever the earlier observation and
+connect did not spend), reports a link that came up just after the deadline as connected,
+and otherwise reports the link-down it last observed, never UNKNOWN, inside the 29 s worst
+case. A `Disconnect` that itself consumed the whole deadline left no retry in flight, so
+the pass reports unreachable at once without polling. A
 timed-out `Connect` is not remembered across passes: the next link-down pass sends `Connect`
 directly, so a stale `Disconnect` cannot hang and
 starve it; if the earlier attempt is still stuck, BlueZ refuses it (`InProgress` or `Busy`) and
