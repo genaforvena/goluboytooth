@@ -46,10 +46,11 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   reports the link up but there is no audio transport, the loop first asks for the A2DP profile;
   if that fails or does not answer within half the connect budget, it disconnects the link and
   rebuilds it on the next pass instead of retrying a stale `Connected` state forever or hitting
-  BlueZ services that are still disconnecting. The whole connect shares one
-  deadline, including reading BlueZ's object tree; a connect that tears a stale link down is
+  BlueZ services that are still disconnecting. A connect that tears a stale link down is
   counted against the same 10-second budget from the pass's observation, so observing and
-  tearing down finish within 10 s and a slow reply cannot push a pass past the budget. If BlueZ
+  tearing down finish within 10 s and a slow reply cannot push a pass past the budget. A
+  link-down `Connect` gets its own full 10-second deadline from the connect call's start, so a
+  slow observation does not cut a slow valid attempt. If BlueZ
   refuses `Connect` because another attempt is stuck (`org.bluez.Error.InProgress` or
   `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop sends `Disconnect` on
   the connect deadline and retries `Connect` in the same pass; the refused call, `Disconnect`

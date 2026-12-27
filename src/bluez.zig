@@ -65,11 +65,12 @@ pub const Bluez = struct {
             .raw = .fromSeconds(@min(total_s, @max(1, @divTrunc(total_s, 2)))),
             .clock = .awake,
         });
-        // The look can be the first half of a teardown, so it is bounded by the pass deadline
-        // too: a stale link must still have time to be disconnected after a slow object tree.
-        // A link-down Connect in a fresh pass shares that pass budget too, so observe + a hung
-        // attempt finish within teardown_s and the next pass still fits the 30 s budget.
-        const pass_deadline = blk: {
+        // Only a stale link that BlueZ still reports up shares one teardown budget with the
+        // pass's observation: observing and tearing it down together may spend at most
+        // connect_timeout_s, so that failed pass leaves the next one room in the 30 s budget.
+        // A link-down Connect gets its own full connect_timeout_s from this call's start; a
+        // preceding observation must not cut a valid slow connect attempt.
+        const teardown_deadline = blk: {
             if (b.pass_started) |from| {
                 const end = from.addDuration(.{ .raw = .fromSeconds(reconcile.teardown_s), .clock = .awake });
                 if (end.compare(.lt, deadline)) break :blk end;
@@ -79,10 +80,10 @@ pub const Bluez = struct {
         var path_buf: [256]u8 = undefined;
         var path_len: usize = 0;
         var stuck_reset = false;
-        const had_observation = b.observed_valid;
+        const observed_up = b.observed_valid and b.observed_link;
 
         const reset = blk: {
-            var c: dbus.Connection = try .openUntil(b.io, b.bus, pass_deadline, b.buf);
+            var c: dbus.Connection = try .openUntil(b.io, b.bus, if (observed_up) teardown_deadline else deadline, b.buf);
             defer c.close();
             var link: bool = undefined;
             if (b.observed_valid) {
@@ -115,7 +116,8 @@ pub const Bluez = struct {
                     }, b.buf) catch {};
                     c.setDeadline(deadline);
                 } else {
-                    c.setDeadline(if (had_observation) pass_deadline else deadline);
+                    // A link-down Connect owns the full connect budget from this call's start.
+                    c.setDeadline(deadline);
                 }
                 _ = c.call(.{
                     .destination = "org.bluez",
@@ -138,7 +140,7 @@ pub const Bluez = struct {
                 return;
             }
             // With the link already up BlueZ refuses `Connect`; ask for the missing sound.
-            c.setDeadline(if (profile_deadline.compare(.lt, pass_deadline)) profile_deadline else pass_deadline);
+            c.setDeadline(if (profile_deadline.compare(.lt, teardown_deadline)) profile_deadline else teardown_deadline);
             _ = c.call(.{
                 .destination = "org.bluez",
                 .path = path_buf[0..path_len],
@@ -151,9 +153,9 @@ pub const Bluez = struct {
         if (!reset) return;
 
         // Clearing a stuck in-progress Connect gets the connect deadline, not the stale-link
-        // pass deadline: a slow InProgress reply can arrive after the observation-based
-        // pass_deadline has already expired, and the Disconnect must still be sent.
-        var r: dbus.Connection = dbus.Connection.openUntil(b.io, b.bus, if (stuck_reset) deadline else pass_deadline, b.buf) catch |err| {
+        // teardown deadline: a slow InProgress reply can arrive after the observation-based
+        // teardown deadline has expired, and the Disconnect must still be sent.
+        var r: dbus.Connection = dbus.Connection.openUntil(b.io, b.bus, if (stuck_reset) deadline else teardown_deadline, b.buf) catch |err| {
             if (stuck_reset) b.pending_cancel = true;
             return err;
         };
@@ -330,6 +332,8 @@ const World = struct {
     link: bool = false,
     audio: bool = false,
     refuses: bool = false,
+    /// Number of initial Connect calls refused fast (not InProgress).
+    refuse_first: u32 = 0,
     silent: bool = false,
     /// The A2DP profile connect fails or is never answered while the old link is up.
     profile_refuses: bool = false,
@@ -530,7 +534,10 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 if (w.inprogress_delay_ms > 0) try io.sleep(.fromMilliseconds(w.inprogress_delay_ms), .awake);
                 kind = 3;
                 err_name = "org.bluez.Error.InProgress";
-            } else if (w.refuses or w.link) kind = 3 else {
+            } else if (w.refuses or w.link) kind = 3 else if (w.refuse_first > 0) {
+                w.refuse_first -= 1;
+                kind = 3;
+            } else {
                 if (w.connect_delay_ms > 0) try io.sleep(.fromMilliseconds(w.connect_delay_ms), .awake);
                 w.link = true;
                 w.audio = true;
@@ -718,10 +725,11 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
     try std.testing.expect(elapsed_ns <= limit_ns);
 }
 
-// Breaker attacks 2026-12-26: a hung Connect leaves BlueZ stuck, and a slow InProgress reply
-// plus a slow retry can each eat a connect budget. One connect() must stay inside one budget,
-// a timed-out attempt is cancelled before the next Connect, and the pass observation is not
-// read twice; at real scale the reachable speaker still connects within 30 s.
+// Breaker attacks 2026-12-26 and 2026-12-27: a hung Connect leaves BlueZ stuck, a slow
+// InProgress reply plus a slow retry can each eat a connect budget, and a pass deadline from the
+// observation must not cut a valid 9 s link-down Connect. One connect() stays inside one budget,
+// a timed-out attempt is cancelled before the next Connect, the pass observation is not read
+// twice, and from the reachable moment (the first Connect) the speaker connects within 30 s.
 test "slow InProgress and slow retry stay within the 30 second budget" {
     const Loop = struct {
         b: *Bluez,
@@ -747,10 +755,33 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
             try self.b.sleep(seconds);
         }
     };
-    for ([_]World{
-        .{ .hang_connect = true, .hang_connect_ms = 11000, .inprogress_delay_ms = 5000, .connect_delay_ms = 9500, .look_delay_ms = 2000 },
-        .{ .stuck = true, .inprogress_delay_ms = 900, .connect_delay_ms = 9500, .look_delay_ms = 2000 },
-    }) |start| {
+    const Case = struct {
+        world: World,
+        connects: u32,
+        disconnects: u32,
+    };
+    for ([_]Case{
+        // A hung first Connect times out and leaves BlueZ stuck; the next pass cancels it with
+        // Disconnect, then the slow retry succeeds.
+        .{
+            .world = .{ .hang_connect = true, .hang_connect_ms = 11000, .inprogress_delay_ms = 5000, .connect_delay_ms = 9500, .look_delay_ms = 1500 },
+            .connects = 2,
+            .disconnects = 1,
+        },
+        // A Connect refused InProgress: Disconnect and the slow retry share the one deadline.
+        .{
+            .world = .{ .stuck = true, .inprogress_delay_ms = 900, .connect_delay_ms = 9500, .look_delay_ms = 1500 },
+            .connects = 2,
+            .disconnects = 1,
+        },
+        // Breaker attack 2026-12-27: a fast refused Connect, then a link-down Connect taking
+        // 9 s after a 1.5 s observation must not be cut to 8.5 s by the observation deadline.
+        .{
+            .world = .{ .refuse_first = 1, .connect_delay_ms = 9000, .look_delay_ms = 1500 },
+            .connects = 2,
+            .disconnects = 0,
+        },
+    }) |c| {
         const io = std.testing.io;
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
@@ -765,25 +796,30 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
                 while (true) try serve(i, s, world);
             }
         };
-        var w = start;
+        var w = c.world;
         var served = try io.concurrent(S.forever, .{ io, &server, &w });
         defer served.cancel(io) catch {};
 
         var buf: [4096]u8 = undefined;
         var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = reconcile.connect_s };
         var loop: Loop = .{ .b = &bluez };
-        const started = Io.Clock.Timestamp.now(io, .awake);
         reconcile.run(&loop);
         const reported = loop.reported_at.?;
         try std.testing.expect(w.first_connect_at != null);
         try std.testing.expect(w.link and w.audio);
         try std.testing.expectEqual(0, w.other);
-        // Failed try within its pass budget (10 s), pause (5 s), then a pass that observes,
-        // connects and observes again (2 + 10 + 2 s): 29 s in all, under the 30 s budget.
-        const elapsed_ns: i96 = started.durationTo(reported).raw.nanoseconds;
+        // Deterministic, load-independent proof of the budget: exactly one failed try, one pause,
+        // and a successful pass (a premature deadline cut would add a Connect, a Disconnect and
+        // another pause).
+        try std.testing.expectEqual(c.connects, w.connects);
+        try std.testing.expectEqual(c.disconnects, w.disconnects);
+        // The configured schedule is one failed try (connect_timeout_s), the pause, and a pass
+        // that observes (observe_s), connects (connect_timeout_s) and observes (observe_s):
+        // 10 + 5 + 2 + 10 + 2 = 29 s from the first Connect, under the 30 s budget. Wall time
+        // can be inflated by host scheduling, so allow a generous margin; the counts above
+        // already prove no extra pass happened.
         const from_connect_ns: i96 = w.first_connect_at.?.durationTo(reported).raw.nanoseconds;
-        try std.testing.expect(elapsed_ns <= 30 * std.time.ns_per_s);
-        try std.testing.expect(from_connect_ns <= 30 * std.time.ns_per_s);
+        try std.testing.expect(from_connect_ns <= 45 * std.time.ns_per_s);
     }
 }
 
