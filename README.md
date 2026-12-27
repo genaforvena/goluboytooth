@@ -7,17 +7,17 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-27 02:34Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-27 03:22Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
 until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` showed `Connected: no`
-in all 8 samples 5 s apart over 02:29:28Z–02:30:04Z, with 0 `MediaTransport1` objects.
+in all 8 samples 5 s apart over 03:18:52Z–03:19:27Z, with 0 `MediaTransport1` objects.
 BlueZ (pid 1216811, restarted 18:30:04Z on 2026-12-26) logged `profile connect failed ...
 Device or resource busy` 890 times between 20:38:04Z and 21:17:51Z (636 `a2dp-sink`, 254
 `a2dp-source`), then none until 23:24:28Z; from 23:24:28Z to 01:53:17Z it logged 2076
 `a2dp-sink` and 830 `a2dp-source` busy failures (latest 01:53:17Z), and none since; since
 01:53:18Z it logs only `Unable to get Hands-Free Voice gateway SDP record: Host is down`
-every ~50 s (256 in total since 20:42:18Z, latest 02:34:28Z). There is no bluez sink on the hub,
+every ~50 s (313 in total since 20:42:18Z, latest 03:21:27Z). There is no bluez sink on the hub,
 `link-status` stays `not-connected`, `stream-status` stays fresh with
 `error:"no_speaker_sink"`, and no UDP receiver is bound on port 47990. The live check below has
 the full snapshot; earlier events are in git history.
@@ -114,20 +114,20 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 02:34Z the speaker was
-not connected: `link-status` rewritten 02:34:48Z `not-connected`; `stream-status` written
-02:34:50Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 03:22Z the speaker was
+not connected: `link-status` rewritten 03:22:00Z `not-connected`; `stream-status` written
+03:22:00Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, NRestarts=0;
 audio `goluboytooth-audio.service` MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1);
 `ss -lunp | grep ':47990'` was empty (no `netaudio` listener); default sink unchanged (the
 S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, `Connected: no` in
-all 8 samples 5 s apart over 02:29:28Z–02:30:04Z, with 0 `MediaTransport1` objects;
+all 8 samples 5 s apart over 03:18:52Z–03:19:27Z, with 0 `MediaTransport1` objects;
 `bluetoothd` (pid 1216811, restarted 2026-12-26 18:30:04Z) has logged no `Device or resource
 busy` since 01:53:17Z and logs `Unable to get Hands-Free Voice gateway SDP record: Host is
-down` every ~50 s (256 total since 20:42:18Z, latest 02:34:28Z); `wpctl status` showed no
-bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 5.08 s with
+down` every ~50 s (313 total since 20:42:18Z, latest 03:21:27Z); `wpctl status` showed no
+bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in 5.04 s with
 `netaudio: hub unreachable or route not ready (no reply within 5s)`.
 Earlier live checks (older snapshots; kept for the busy-error history): at 2026-12-27 02:04Z the
 speaker was not connected (`link-status` rewritten 02:04:32Z `not-connected`; `stream-status`
