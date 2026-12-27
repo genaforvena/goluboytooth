@@ -7,18 +7,19 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-27 05:52Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-27 06:25Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
 until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` showed `Connected: no`
-in all 8 samples 5 s apart over 05:50:53Z–05:51:28Z, with 0 `MediaTransport1` objects.
+in all 8 samples 5 s apart over 06:24:16Z–06:24:52Z, with 0 `MediaTransport1` objects.
 BlueZ (pid 1216811, restarted 18:30:04Z on 2026-12-26) logged `profile connect failed ...
-Device or resource busy` in three bursts: 890 times from 20:38:04Z to 21:17:51Z (636
-`a2dp-sink`, 254 `a2dp-source`), none from 21:18Z to 23:24:27Z, then 2076 `a2dp-sink`
-and 830 `a2dp-source` from 23:24:28Z to 01:53:17Z, none from 01:53:18Z to 04:11:29Z, and
-1006 more (717 `a2dp-sink`, 289 `a2dp-source`) from 04:11:30Z to 04:55:35Z, and none
-since; throughout it logs `Unable to get Hands-Free Voice gateway SDP record: Host is down`
-every ~50 s (445 in total since 20:42:18Z, latest 05:51:37Z). There is no bluez sink on the
+Device or resource busy` in four bursts: 890 times from 20:38:04Z to 21:17:51Z (636
+`a2dp-sink`, 254 `a2dp-source`), none from 21:18Z to 23:24:27Z, 2076 `a2dp-sink`
+and 830 `a2dp-source` from 23:24:28Z to 01:53:17Z, none from 01:53:18Z to 04:11:29Z,
+1006 more (717 `a2dp-sink`, 289 `a2dp-source`) from 04:11:30Z to 04:55:35Z, none from
+04:55:36Z to 06:09:56Z, and 266 more (189 `a2dp-sink`, 77 `a2dp-source`) from 06:09:57Z to
+06:21:52Z; throughout it logs `Unable to get Hands-Free Voice gateway SDP record: Host is down`
+every ~50 s (472 in total since 20:42:18Z, latest 06:25:17Z). There is no bluez sink on the
 hub, `link-status` stays `not-connected`, `stream-status` stays fresh with
 `error:"no_speaker_sink"`, and no UDP receiver is bound on port 47990. The live check below
 has the full snapshot; earlier events are in git history.
@@ -116,25 +117,32 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 05:52Z the speaker was
-not connected: `link-status` rewritten 05:51:57Z `not-connected`; `stream-status` written
-05:50:43Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 06:25Z the speaker was
+not connected: `link-status` rewritten 06:25:28Z `not-connected`; `stream-status` written
+06:25:28Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, NRestarts=0;
 audio `goluboytooth-audio.service` MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1);
 `ss -lunp | grep ':47990'` was empty (no `netaudio` listener); default sink unchanged (the
 S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, `Connected: no` in
-all 8 samples 5 s apart over 05:50:53Z–05:51:28Z, with 0 `MediaTransport1` objects;
+all 8 samples 5 s apart over 06:24:16Z–06:24:52Z, with 0 `MediaTransport1` objects;
 `bluetoothd` (pid 1216811, restarted 2026-12-26 18:30:04Z) logged `Device or resource busy`
-4700 times in total since 20:42:18Z (3355 `a2dp-sink`, 1345 `a2dp-source`), the latest burst
-1006 times from 04:11:30Z to 04:55:35Z (717 `a2dp-sink`, 289 `a2dp-source`) and none since,
-and logs `Unable to get Hands-Free Voice gateway SDP record: Host is down` every ~50 s (445
-total since 20:42:18Z, latest 05:51:37Z); `wpctl status` showed no bluez sink; persisted volume
-40; `netaudio send 127.0.0.1 47990` exited 1 in 5.07 s with
+4966 times in total since 20:42:18Z (3544 `a2dp-sink`, 1422 `a2dp-source`), the latest burst
+266 times from 06:09:57Z to 06:21:52Z (189 `a2dp-sink`, 77 `a2dp-source`),
+and logs `Unable to get Hands-Free Voice gateway SDP record: Host is down` every ~50 s (472
+total since 20:42:18Z, latest 06:25:17Z); `wpctl status` showed no bluez sink; persisted volume
+40; `netaudio send 127.0.0.1 47990` exited 1 in 5.00 s with
 `netaudio: hub unreachable or route not ready (no reply within 5s)`.
-Earlier live checks (older snapshots; kept for the busy-error history): at 2026-12-27 04:59Z the
-speaker was not connected (`link-status` rewritten 04:59:25Z `not-connected`; `stream-status`
+Earlier live checks (older snapshots; kept for the busy-error history): at 2026-12-27 05:52Z
+the speaker was not connected (`link-status` rewritten 05:51:57Z `not-connected`;
+`stream-status` written 05:50:43Z with the same fields; both units active;
+`ss -lunp | grep ':47990'` empty; default sink unchanged; `Connected: no` in all 8 samples 5 s
+apart over 05:50:53Z–05:51:28Z, 0 `MediaTransport1` objects; `bluetoothd` logged 4700
+`Device or resource busy` lines in total since 20:42:18Z (3355 `a2dp-sink`, 1345
+`a2dp-source`), latest 04:55:35Z, and 445 SDP `Host is down` lines since 20:42:18Z, latest
+05:51:37Z; no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1 in
+5.07 s); at 04:59Z the speaker was not connected (`link-status` rewritten 04:59:25Z `not-connected`; `stream-status`
 written 04:59:27Z with the same fields; both units active; `ss -lunp | grep ':47990'` empty;
 default sink unchanged; `Connected: no` in all 8 samples 5 s apart over 04:58:23Z–04:58:58Z,
 0 `MediaTransport1` objects; `bluetoothd` logged 4700 `Device or resource busy` lines in total
