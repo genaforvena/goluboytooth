@@ -212,8 +212,9 @@ has the hub install, the client commands (including Windows) and the hardware ch
   refuses `Connect` because another attempt is stuck (`org.bluez.Error.InProgress` or
   `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop clears it with
   `Disconnect` and retries `Connect` in the same pass within the connect deadline. A retry still
-  unanswered at the deadline leaves the pass to observe once more, so a link that lands just
-  after it is reported connected instead of costing another pause.
+  unanswered at the deadline leaves the pass to poll its post-connect observation within the
+  2 s observation budget, so a link that lands just after it is reported connected instead of
+  costing another pause.
   `goluboytooth --once
   DEVICES.json [STATUS_FILE]` prints the state and exits after one pass (exit 1 if `STATUS_FILE`
   cannot be written or `DEVICES.json` cannot be read or parsed; an unreadable site file leaves

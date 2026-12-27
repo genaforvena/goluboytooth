@@ -56,7 +56,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   the connect deadline and retries `Connect` in the same pass; the refused call, `Disconnect`
   and retry share one 10 s connect budget. A retry still unanswered at that deadline may be
   landing in the radio, so the pass does not fail into another pause: its post-connect
-  observation still runs and reports the late link as connected (or the link as not connected).
+  observation polls within its 2 s observation budget and reports the late link as connected
+  (or the link as not connected).
   A timed-out `Connect` is not cancelled in advance on
   the next pass: the link-down `Connect` is sent directly, so a stale `Disconnect` cannot hang
   and consume its budget; if the earlier attempt is still stuck, BlueZ refuses the `Connect` and

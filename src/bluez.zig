@@ -31,11 +31,31 @@ pub const Bluez = struct {
     observed_path_len: usize = 0,
     observed_link: bool = false,
     observed_valid: bool = false,
+    /// Set when a stuck-Connect reset retry timed out: the link may still be
+    /// landing in the radio, so the next observe polls until it appears or the
+    /// observation budget ends.
+    poll_observe: bool = false,
 
     pub fn observe(b: *Bluez) !reconcile.Observed {
         b.pass_started = Io.Clock.Timestamp.now(b.io, .awake);
+        const deadline = Io.Clock.Timestamp.now(b.io, .awake)
+            .addDuration(.{ .raw = .fromSeconds(reconcile.observe_s), .clock = .awake });
+        const poll = b.poll_observe;
+        b.poll_observe = false;
+        while (true) {
+            const found = try b.observeOnce(deadline);
+            if (!poll or found.observed.connected) return found.observed;
+            const now = Io.Clock.Timestamp.now(b.io, .awake);
+            if (now.compare(.gte, deadline)) return found.observed;
+            const remaining_ns = now.durationTo(deadline).raw.nanoseconds;
+            const slice_ns = @min(remaining_ns, 50 * std.time.ns_per_ms);
+            try b.io.sleep(.fromNanoseconds(slice_ns), .awake);
+        }
+    }
+
+    fn observeOnce(b: *Bluez, deadline: Io.Clock.Timestamp) !Found {
         b.observed_valid = false;
-        var c: dbus.Connection = try .open(b.io, b.bus, reconcile.observe_s, b.buf);
+        var c: dbus.Connection = try .openUntil(b.io, b.bus, deadline, b.buf);
         defer c.close();
         const found = try b.look(&c);
         // The path points into `buf`, which the next reply overwrites.
@@ -46,7 +66,7 @@ pub const Bluez = struct {
             b.observed_link = found.link;
             b.observed_valid = true;
         }
-        return found.observed;
+        return found;
     }
 
     pub fn connect(b: *Bluez) !void {
@@ -167,7 +187,10 @@ pub const Bluez = struct {
                 .interface = "org.bluez.Device1",
                 .member = "Connect",
             }, b.buf) catch |err| {
-                if (err == error.Timeout) return;
+                if (err == error.Timeout) {
+                    b.poll_observe = true;
+                    return;
+                }
                 return error.Retry;
             };
             return;
@@ -312,6 +335,9 @@ fn memberIs(fields: []const u8, name: []const u8) bool {
 
 /// What the fake BlueZ knows.
 const World = struct {
+    /// Guards the fields below: concurrent test servers mutate them from
+    /// one task per accepted connection.
+    mutex: Io.Mutex = .init,
     powered: bool = true,
     paired: bool = true,
     link: bool = false,
@@ -461,9 +487,17 @@ test "a reply cut short at any byte is an error, never a claim" {
     for (0..b.len) |n| try std.testing.expectError(error.BadMessage, find(.{ .data = buf[0..n] }, speaker));
 }
 
+/// Drop the world lock, sleep, and take it back.
+fn sleepUnlocked(io: Io, w: *World, locked: *bool, ms: u32) !void {
+    w.mutex.unlock(io);
+    locked.* = false;
+    try io.sleep(.fromMilliseconds(ms), .awake);
+    try w.mutex.lock(io);
+    locked.* = true;
+}
+
 /// Serve one client: the login, then method calls until it hangs up.
-fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
-    const stream = try server.accept(io);
+fn serveStream(io: Io, stream: Io.net.Stream, w: *World) !void {
     defer stream.close(io);
     var in_buf: [1024]u8 = undefined;
     var reader = stream.reader(io, &in_buf);
@@ -486,8 +520,11 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         var sig: []const u8 = "";
         var kind: u8 = 2;
         var err_name: ?[]const u8 = null;
+        try w.mutex.lock(io);
+        var locked = true;
+        defer if (locked) w.mutex.unlock(io);
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
-            if (w.look_delay_ms > 0) try io.sleep(.fromMilliseconds(w.look_delay_ms), .awake);
+            if (w.look_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.look_delay_ms);
             // A later pass sees the link down; by then the profile disconnect callbacks settled.
             if (w.disconnecting and !w.link) w.disconnecting = false;
             sig = "a{oa{sa{sv}}}";
@@ -501,7 +538,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
             } else if (w.profile_refuses or std.mem.find(u8, sent, audio_sink) == null) kind = 3 else w.audio = true;
         } else if (memberIs(fields, "Disconnect") and std.mem.find(u8, fields, "org.bluez.Device1") != null) {
             w.disconnects += 1;
-            if (w.hang_disconnect_ms > 0) try io.sleep(.fromMilliseconds(w.hang_disconnect_ms), .awake);
+            if (w.hang_disconnect_ms > 0) try sleepUnlocked(io, w, &locked, w.hang_disconnect_ms);
             if (w.stuck) {
                 w.stuck = false;
             } else if (!w.link) kind = 3 else {
@@ -517,16 +554,16 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 // with the link still down and nothing stuck.
                 const delay = w.hang_fail_ms;
                 w.hang_fail_ms = 0;
-                try io.sleep(.fromMilliseconds(delay), .awake);
+                try sleepUnlocked(io, w, &locked, delay);
                 kind = 3;
             } else if (w.late_link_ms > 0) {
                 const delay = w.late_link_ms;
                 w.late_link_ms = 0;
-                try io.sleep(.fromMilliseconds(delay), .awake);
+                try sleepUnlocked(io, w, &locked, delay);
                 w.link = true;
                 w.audio = true;
                 if (w.late_link_drop_ms > 0) {
-                    try io.sleep(.fromMilliseconds(w.late_link_drop_ms), .awake);
+                    try sleepUnlocked(io, w, &locked, w.late_link_drop_ms);
                     w.link = false;
                     w.audio = false;
                 }
@@ -535,7 +572,7 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 // The client times out and closes; the controller still carries the attempt.
                 w.hang_connect = false;
                 w.stuck = true;
-                if (w.hang_connect_ms > 0) try io.sleep(.fromMilliseconds(w.hang_connect_ms), .awake);
+                if (w.hang_connect_ms > 0) try sleepUnlocked(io, w, &locked, w.hang_connect_ms);
                 return;
             } else if (w.silent) {
                 continue;
@@ -544,14 +581,14 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
                 kind = 3;
                 // As BlueZ does: `Connect` on a link that is already up is refused.
             } else if (w.stuck) {
-                if (w.inprogress_delay_ms > 0) try io.sleep(.fromMilliseconds(w.inprogress_delay_ms), .awake);
+                if (w.inprogress_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.inprogress_delay_ms);
                 kind = 3;
                 err_name = "org.bluez.Error.InProgress";
             } else if (w.refuses or w.link) kind = 3 else if (w.refuse_first > 0) {
                 w.refuse_first -= 1;
                 kind = 3;
             } else {
-                if (w.connect_delay_ms > 0) try io.sleep(.fromMilliseconds(w.connect_delay_ms), .awake);
+                if (w.connect_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.connect_delay_ms);
                 w.link = true;
                 w.audio = true;
             }
@@ -583,6 +620,12 @@ fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
         // A client that hit its deadline closed the socket; that is not a server failure.
         out.writeAll(reply[0..r.len]) catch return;
     }
+}
+
+/// Serve one client on the sequential fake bus.
+fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
+    const stream = try server.accept(io);
+    try serveStream(io, stream, w);
 }
 
 /// Run one pass of the loop against a fake bus that serves the three connections it may make.
@@ -738,11 +781,14 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
     try std.testing.expect(elapsed_ns <= limit_ns);
 }
 
-// Breaker attack 2026-12-27: a first Connect hangs and leaves BlueZ stuck. In the next pass the
+// Breaker attacks 2026-12-27: a first Connect hangs and leaves BlueZ stuck. In the next pass the
 // refused Connect, a slow reset Disconnect and the retry share one connect budget; a Disconnect
 // that clears the stuck state within the deadline leaves the retry too little time, so the retry
 // lands just after the deadline. That timeout must not fail the pass into a second pause: the
-// pass observes once, sees the late link, and reports connected inside the budget.
+// pass polls its post-connect observation within the 2 s observation budget, sees the late link
+// that lands 0.1 s after the deadline, and reports connected inside the budget. The fake serves
+// each accepted connection in its own task, as BlueZ answers observation while a Connect is
+// still pending; a sequential fake would hide the race by blocking observation until it lands.
 test "a slow reset Disconnect still connects within the budget" {
     const Loop = struct {
         b: *Bluez,
@@ -784,22 +830,37 @@ test "a slow reset Disconnect still connects within the budget" {
         defer server.deinit(io);
 
         const S = struct {
-            fn forever(i: Io, s: *Io.net.Server, world: *World) !void {
-                while (true) try serve(i, s, world);
+            fn one(i: Io, stream: Io.net.Stream, world: *World) Io.Cancelable!void {
+                serveStream(i, stream, world) catch {};
+            }
+            fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
+                while (true) {
+                    const stream = try s.accept(i);
+                    group.concurrent(i, one, .{ i, stream, world }) catch {
+                        stream.close(i);
+                        return error.ConcurrencyUnavailable;
+                    };
+                }
             }
         };
         var w = start;
         w.hang_connect = true;
         w.hang_connect_ms = 2300;
-        w.look_delay_ms = 100;
+        w.look_delay_ms = 10;
         w.connect_delay_ms = 500;
-        var served = try io.concurrent(S.forever, .{ io, &server, &w });
-        defer served.cancel(io) catch {};
+        var group: Io.Group = .init;
+        var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
+        defer {
+            served.cancel(io) catch {};
+            group.cancel(io);
+        }
 
         var buf: [4096]u8 = undefined;
         var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
         var loop: Loop = .{ .b = &bluez };
         reconcile.run(&loop);
+        served.cancel(io) catch {};
+        group.cancel(io);
         try std.testing.expect(w.first_connect_at != null);
         try std.testing.expect(loop.reported_at != null);
         try std.testing.expect(w.link and w.audio);
