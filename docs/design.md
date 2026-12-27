@@ -63,10 +63,10 @@ from the observation's start, so it too finishes in 10 s and leaves the same 29 
 that is already in range when the pass starts. A `Connect` refused because an earlier attempt is
 stuck in the radio (`InProgress` or `Busy`, with the link still reported not connected) is
 cleared with `Disconnect` and retried in the same pass; the refused call, the `Disconnect` and
-the retry all share the one 10 s connect deadline. A `Connect` that times out is cancelled with
-`Disconnect` before the next `Connect`, so a hung attempt does not make the next pass pay the
-InProgress reset; when an observation sees the link up first, the timed-out attempt has completed
-and the cancel is no longer pending. Each pass reads BlueZ's object tree once: `connect` reuses
+the retry all share the one 10 s connect deadline. A timed-out `Connect` is not remembered across
+passes: the next link-down pass sends `Connect` directly, so a stale `Disconnect` cannot hang and
+starve it; if the earlier attempt is still stuck, BlueZ refuses it (`InProgress` or `Busy`) and
+the same pass clears it and retries. Each pass reads BlueZ's object tree once: `connect` reuses
 the pass's observation. A link-down `Connect` gets its own full 10 s deadline from the connect
 call's start; a preceding observation does not cut a slow valid attempt. So from the moment the
 speaker becomes reachable, a failed try has at most 10 s left, the pause is 5 s, and the next
