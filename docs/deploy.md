@@ -75,15 +75,16 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   none from 21:18Z to 23:24:27Z, then 929 `a2dp-sink` and 371 `a2dp-source` more from
   23:24:28Z to 00:41:03Z; the connect loop logged only `speaker: adapter_off` at 22:52:39Z and
   `speaker: UNKNOWN (unreachable)` at 22:52:54Z.
-  Earlier checks (superseded; kept only for the busy-error history): at 21:57Z not connected (`link-status` rewritten 21:57:52Z `not-connected`,
+  Earlier checks (older snapshots; kept for the busy-error history): at 21:57Z not connected (`link-status` rewritten 21:57:52Z `not-connected`,
   `stream-status` written 21:57:57Z, same fields; `Connected: no` in all 8 samples 5 s apart
-  over 21:57:57Z–21:58:32Z, 0 `MediaTransport1` objects; `bluetoothd` logged `a2dp-sink profile
-  connect failed ... Device or resource busy` 890 times from 20:38:04Z to 21:17:51Z and none
+  over 21:57:57Z–21:58:32Z, 0 `MediaTransport1` objects; `bluetoothd` logged `profile
+  connect failed ... Device or resource busy` 890 times from 20:38:04Z to 21:17:51Z (636
+  `a2dp-sink`, 254 `a2dp-source`) and none
   since 21:18Z); at 20:38Z not connected (`link-status` rewritten 20:38:22Z `not-connected`,
   `stream-status` written 20:38:24Z, same fields; `Connected` flapping between `yes` and `no` in
   8 samples 5 s apart over 20:37:44Z–20:38:20Z (`no`, four `yes`, `no`, `yes`, `no`), 0
-  `MediaTransport1` objects; `bluetoothd` logged `a2dp-sink profile connect failed ... Device or
-  resource busy` 852 times since 20:00Z, latest 20:37:46Z); at 19:33Z not connected, `Connected` flapping in 8 samples over 19:32:27Z–19:33:02Z
+  `MediaTransport1` objects; `bluetoothd` logged `profile connect failed ... Device or
+  resource busy` 852 times since 20:00Z (606 `a2dp-sink`, 246 `a2dp-source`), latest 20:37:46Z); at 19:33Z not connected, `Connected` flapping in 8 samples over 19:32:27Z–19:33:02Z
   (`no`, five `yes`, `no`, `yes`, `no`), `link-status` rewritten 19:33:41Z `not-connected`,
   `stream-status` written 19:33:15Z; at 18:56Z not connected, `Connected: no` in all 8 samples 5 s apart over
   18:55:28Z–18:56:04Z, no bluetoothd A2DP attempt after 18:50:31Z, no listener on UDP 47990,
