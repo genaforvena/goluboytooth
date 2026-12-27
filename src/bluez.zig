@@ -35,6 +35,9 @@ pub const Bluez = struct {
     /// radio: the link may still be landing, so the next observe polls until it
     /// appears or this pass's remaining observation budget ends.
     poll_observe: bool = false,
+    /// What this pass's first observation saw. A poll that is cut before any look
+    /// completes reports this observed state (link-down), never UNKNOWN.
+    pass_seen: ?reconcile.Observed = null,
 
     pub fn observe(b: *Bluez) !reconcile.Observed {
         const started = Io.Clock.Timestamp.now(b.io, .awake);
@@ -52,7 +55,7 @@ pub const Bluez = struct {
         else
             reconcile.observe_s;
         const deadline = pass_start.addDuration(.{ .raw = .fromSeconds(budget_s), .clock = .awake });
-        var last: ?reconcile.Observed = null;
+        var last: ?reconcile.Observed = if (poll) b.pass_seen else null;
         // How long the last completed look took. A look can be slow (a busy bus); the poll
         // uses this to keep the final look finishing inside the pass budget, so a link that
         // lands late in the budget is still seen before the deadline instead of cutting a
@@ -91,6 +94,7 @@ pub const Bluez = struct {
                 look_ns = look_started.durationTo(Io.Clock.Timestamp.now(b.io, .awake)).raw.nanoseconds;
             }
             last = found.observed;
+            if (!poll) b.pass_seen = found.observed;
             if (!poll or found.observed.connected) return found.observed;
             const now = Io.Clock.Timestamp.now(b.io, .awake);
             if (now.compare(.gte, deadline)) return found.observed;
@@ -406,6 +410,8 @@ const World = struct {
     busy_connects: u32 = 0,
     /// Delay the object-tree reply, as a slow or lying bus can.
     look_delay_ms: u32 = 0,
+    /// Breaker attack: a look after the retry Connect reached the radio hangs this long.
+    poll_look_delay_ms: u32 = 0,
     /// The first Connect hangs past the client's deadline, leaving the radio stuck in progress.
     hang_connect: bool = false,
     hang_connect_ms: u32 = 0,
@@ -572,6 +578,7 @@ fn serveStream(io: Io, stream: Io.net.Stream, w: *World) !void {
         defer if (locked) w.mutex.unlock(io);
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
             if (w.look_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.look_delay_ms);
+            if (w.connects >= 3 and w.poll_look_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.poll_look_delay_ms);
             // A later pass sees the link down; by then the profile disconnect callbacks settled.
             if (w.disconnecting and !w.link) w.disconnecting = false;
             sig = "a{oa{sa{sv}}}";
@@ -1455,4 +1462,65 @@ test "a late link landing during the final poll look is seen inside the budget" 
     const limit_ms: i96 = (@as(i96, bluez.connect_timeout_s) * 2 + reconcile.interval_s + 2 * reconcile.observe_s) * 1000;
     try std.testing.expect(elapsed_ms <= limit_ms);
     try std.testing.expect(w.connects == 3 and w.disconnects == 1);
+}
+
+// Breaker attack 2026-12-27: a retry Connect times out in flight, so the pass polls. The
+// first poll look then hangs past the pass deadline (a slow/hung bus). The pass had already
+// observed the link down before connect, and the poll never saw it up; it must report the
+// observed link-down (unreachable_), not UNKNOWN, just like a poll whose later look expires.
+test "a first poll look cut by the deadline reports the observed link-down, not unknown" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn one(i: Io, stream: Io.net.Stream, world: *World) Io.Cancelable!void {
+            serveStream(i, stream, world) catch {};
+        }
+        fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
+            while (true) {
+                const stream = try s.accept(i);
+                group.concurrent(i, one, .{ i, stream, world }) catch {
+                    stream.close(i);
+                    return error.ConcurrencyUnavailable;
+                };
+            }
+        }
+    };
+    var w: World = .{
+        .hang_connect = true,
+        .hang_connect_ms = 2300,
+        .hang_disconnect_ms = 100,
+        .look_delay_ms = 10,
+        .poll_look_delay_ms = 5000,
+        .connect_delay_ms = 60000,
+    };
+    var group: Io.Group = .init;
+    var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
+    defer {
+        served.cancel(io) catch {};
+        group.cancel(io);
+    }
+
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
+    const first = reconcile.pass(&bluez, true);
+    try std.testing.expectEqual(reconcile.Status.unreachable_, first);
+    try io.sleep(.fromSeconds(reconcile.interval_s), .awake);
+    const started = Io.Clock.Timestamp.now(io, .awake);
+    const status = reconcile.pass(&bluez, true);
+    const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
+    served.cancel(io) catch {};
+    group.cancel(io);
+    try std.testing.expectEqual(reconcile.Status.unreachable_, status);
+    try std.testing.expect(!w.link and !w.audio);
+    try std.testing.expectEqual(3, w.connects);
+    try std.testing.expectEqual(1, w.disconnects);
+    // The pass still stayed inside its observe + connect + observe budget.
+    try std.testing.expect(elapsed_ms <= 6500);
 }

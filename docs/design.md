@@ -69,8 +69,9 @@ another pause: the pass's post-connect observation polls until it sees the link 
 pass's observe + connect + observe budget ends (using whatever the earlier observation and
 connect did not spend), spacing its looks so the last one finishes inside that budget even
 when a look is slow, reports a link that came up just after the deadline as connected,
-and otherwise reports the link-down it last observed, never UNKNOWN, inside the 29 s worst
-case. A `Disconnect` that itself consumed the whole deadline left no retry in flight, so
+and otherwise reports the link-down the pass last observed (including the observation
+before connect, so even a first poll look hung at the deadline is link-down, never
+UNKNOWN), inside the 29 s worst case. A `Disconnect` that itself consumed the whole deadline left no retry in flight, so
 the pass reports unreachable at once without polling. A
 timed-out `Connect` is not remembered across passes: the next link-down pass sends `Connect`
 directly, so a stale `Disconnect` cannot hang and
