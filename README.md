@@ -7,15 +7,16 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-27 00:40Z. It was connected from
+**State:** the speaker is not connected as of 2026-12-27 01:24Z. It was connected from
 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
 until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` flapped between
-`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 00:40:23Z–00:40:58Z (five
-`yes`, three `no`), with 0 `MediaTransport1` objects. BlueZ logged `profile connect failed ...
-Device or resource busy` 890 times between 20:38:04Z and 21:17:51Z (636 `a2dp-sink`, 254
-`a2dp-source`), then none until 23:24:28Z; since then it has logged 929 more `a2dp-sink` and
-371 `a2dp-source` busy failures (23:24:28Z–00:41:03Z). There is no bluez sink on the hub,
+`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 01:22:47Z–01:23:23Z (six
+`yes`, two `no`), with 0 `MediaTransport1` objects. BlueZ (pid 1216811, restarted 18:30:04Z on
+2026-12-26) logged `profile connect failed ... Device or resource busy` 890 times between
+20:38:04Z and 21:17:51Z (636 `a2dp-sink`, 254 `a2dp-source`), then none until 23:24:28Z; from
+23:24:28Z to 01:24:15Z it logged 1630 `a2dp-sink` and 651 `a2dp-source` busy failures (latest
+01:24:14Z). There is no bluez sink on the hub,
 `link-status` stays `not-connected`, `stream-status` stays fresh with
 `error:"no_speaker_sink"`, and no UDP receiver is bound on port 47990. The connect loop logged
 only `speaker: adapter_off` at 22:52:39Z and `speaker: UNKNOWN (unreachable)` at 22:52:54Z.
@@ -113,22 +114,23 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 00:40Z the speaker was
-not connected: `link-status` rewritten 00:40:58Z `not-connected`; `stream-status` written
-00:41:03Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-27 01:24Z the speaker was
+not connected: `link-status` rewritten 01:23:56Z `not-connected`; `stream-status` written
+01:24:03Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`, `flowing:false`,
 `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`, `stream_sink:null`,
 `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`; both units active
 (connect loop `goluboytooth.service` MainPID 2407633 since 2026-12-24 16:27:33Z, NRestarts=0;
 audio `goluboytooth-audio.service` MainPID 1284379 since 2026-12-26 18:33:24Z, NRestarts=1);
 `ss -lunp | grep ':47990'` was empty (no `netaudio` listener); default sink unchanged (the
 S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded, flapping between
-`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 00:40:23Z–00:40:58Z (five
-`yes`, three `no`), with 0 `MediaTransport1` objects; `bluetoothd` (pid 1216811, restarted
-18:30:04Z) logged `profile connect failed ... Device or resource busy` 890 times
-from 20:38:04Z to 21:17:51Z (636 `a2dp-sink`, 254 `a2dp-source`), none from 21:18Z to
-23:24:27Z, then 929 `a2dp-sink` and 371 `a2dp-source` more from 23:24:28Z to 00:41:03Z; `wpctl
+`Connected: yes` and `Connected: no` in 8 samples 5 s apart over 01:22:47Z–01:23:23Z (six
+`yes`, two `no`), with 0 `MediaTransport1` objects; `bluetoothd` (pid 1216811, restarted
+2026-12-26 18:30:04Z) logged `profile connect failed ... Device or resource busy` 890 times
+from 2026-12-26 20:38:04Z to 21:17:51Z (636 `a2dp-sink`, 254 `a2dp-source`), none from 21:18Z
+to 23:24:27Z, then 928 `a2dp-sink` and 371 `a2dp-source` from 23:24:28Z to 00:41:03Z, and 701
+`a2dp-sink` and 280 `a2dp-source` from 00:41:04Z to 01:24:15Z (latest 01:24:14Z); `wpctl
 status` showed no bluez sink; persisted volume 40; `netaudio send 127.0.0.1 47990` exited 1
-in 5.03 s with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
+in 5.017 s with `netaudio: hub unreachable or route not ready (no reply within 5s)`.
 Earlier live checks (older snapshots; kept for the busy-error history): at 21:57Z the same not-connected state
 (`link-status` rewritten 21:57:52Z `not-connected`; `stream-status` written 21:57:57Z with the
 same fields; both units active; `ss -lunp | grep ':47990'` empty; default sink unchanged;
@@ -185,17 +187,19 @@ has the hub install, the client commands (including Windows) and the hardware ch
   on the speaker sink, and publishes link, stream and capture state in `stream-status`. `gbt-audio`
   takes no arguments: any argument (including `--help`) prints usage and exits 3 before starting.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
-  `link-status` every pass. One connect pass has a single deadline (the 10-second connect
-  budget in [Design](docs/design.md)); when BlueZ reports the link up but there is no audio
-  transport, the loop asks for the A2DP profile within the first half of that deadline. If
-  that fails or does not answer in time, it disconnects the link and rebuilds it on the next
-  pass instead of retrying a stale `Connected` state forever or racing BlueZ services that are
-  still disconnecting; the observation and that teardown share the same 10-second budget from
-  the observation's start, so a slow BlueZ reply cannot stretch a pass past the budget (see
-  [Deploying](docs/deploy.md)). If BlueZ refuses `Connect` because another attempt is stuck
-  (`org.bluez.Error.InProgress` or `org.bluez.Error.Busy`) while the link stays
-  `Connected: no`, the loop clears it with `Disconnect` and retries `Connect` in the same pass
-  within the connect deadline. `goluboytooth --once
+  `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
+  transport asks for the A2DP profile within the first half of the 10-second connect
+  budget in [Design](docs/design.md). If that fails or does not answer in time, it
+  disconnects the link and rebuilds it on the next pass instead of retrying a stale
+  `Connected` state forever or racing BlueZ services that are still disconnecting; the
+  observation and that teardown share the same 10-second budget from the observation's
+  start, so a slow BlueZ reply cannot stretch a pass past the budget (see
+  [Deploying](docs/deploy.md)). A link-down `Connect` gets its own full 10-second deadline
+  from the call's start, so a slow observation does not cut a valid slow attempt. If BlueZ
+  refuses `Connect` because another attempt is stuck (`org.bluez.Error.InProgress` or
+  `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop clears it with
+  `Disconnect` and retries `Connect` in the same pass within the connect deadline.
+  `goluboytooth --once
   DEVICES.json [STATUS_FILE]` prints the state and exits after one pass (exit 1 if `STATUS_FILE`
   cannot be written or `DEVICES.json` cannot be read or parsed; an unreadable site file leaves
   `STATUS_FILE` untouched; any argument starting with `-` other than `--once` is refused with
