@@ -53,23 +53,47 @@ pub const Bluez = struct {
             reconcile.observe_s;
         const deadline = pass_start.addDuration(.{ .raw = .fromSeconds(budget_s), .clock = .awake });
         var last: ?reconcile.Observed = null;
+        // How long the last completed look took. A look can be slow (a busy bus); the poll
+        // uses this to keep the final look finishing inside the pass budget, so a link that
+        // lands late in the budget is still seen before the deadline instead of cutting a
+        // look in flight and reporting a stale link-down.
+        var look_ns: i96 = 0;
         while (true) {
             if (last) |seen| {
-                if (Io.Clock.Timestamp.now(b.io, .awake).compare(.gte, deadline)) return seen;
+                const now = Io.Clock.Timestamp.now(b.io, .awake);
+                if (now.compare(.gte, deadline)) return seen;
+                if (poll) {
+                    const reserve_ns: i96 = 50 * std.time.ns_per_ms;
+                    const before_end_ns = now.durationTo(deadline).raw.nanoseconds;
+                    if (before_end_ns > reserve_ns) {
+                        const target_ns = before_end_ns - reserve_ns;
+                        const look_for_ns = @max(look_ns, 50 * std.time.ns_per_ms);
+                        if (target_ns > look_for_ns) {
+                            // Sleep so the remaining time before `target` is a whole number
+                            // of looks: the last look then starts `look_for_ns` before target
+                            // and finishes inside the budget.
+                            const wait_ns = @mod(target_ns, look_for_ns);
+                            if (wait_ns > 0) {
+                                try b.io.sleep(.fromNanoseconds(wait_ns), .awake);
+                            }
+                        }
+                    }
+                }
             }
+            const look_started = Io.Clock.Timestamp.now(b.io, .awake);
             const found = b.observeOnce(deadline) catch |err| {
                 // The poll budget can end while a look is in flight: report the last
                 // observed link state instead of turning an observed link-down into UNKNOWN.
                 if (poll and err == error.Timeout and last != null) return last.?;
                 return err;
             };
+            if (poll) {
+                look_ns = look_started.durationTo(Io.Clock.Timestamp.now(b.io, .awake)).raw.nanoseconds;
+            }
             last = found.observed;
             if (!poll or found.observed.connected) return found.observed;
             const now = Io.Clock.Timestamp.now(b.io, .awake);
             if (now.compare(.gte, deadline)) return found.observed;
-            const remaining_ns = now.durationTo(deadline).raw.nanoseconds;
-            const slice_ns = @min(remaining_ns, 50 * std.time.ns_per_ms);
-            try b.io.sleep(.fromNanoseconds(slice_ns), .awake);
         }
     }
 
@@ -1349,4 +1373,86 @@ test "a poll that expires without a link reports the observed link-down, not unk
     // The poll ran to the end of the pass's observe + connect + observe budget (2+2+2 s).
     try std.testing.expect(elapsed_ms >= 4000);
     try std.testing.expect(elapsed_ms <= 6500);
+}
+
+// Breaker attack 2026-12-27: a slow object tree (800 ms) means a poll that starts each
+// look as soon as the last one returns cuts its final look at the deadline while the
+// retried link lands just before that deadline and after the previous look's snapshot.
+// The poll must schedule its final look to finish inside the pass budget so the late link
+// is seen and the loop does not add another 5 s pause past the 30 s budget (ct + interval
+// + observe + ct + observe, scaled to ct=2).
+test "a late link landing during the final poll look is seen inside the budget" {
+    const Loop = struct {
+        b: *Bluez,
+        reported_at: ?Io.Clock.Timestamp = null,
+
+        pub fn wanted(self: *@This()) !bool {
+            _ = self;
+            return true;
+        }
+        pub fn observe(self: *@This()) !reconcile.Observed {
+            return self.b.observe();
+        }
+        pub fn connect(self: *@This()) !void {
+            return self.b.connect();
+        }
+        pub fn report(self: *@This(), status: reconcile.Status) !void {
+            if (status == .connected and self.reported_at == null) {
+                self.reported_at = Io.Clock.Timestamp.now(self.b.io, .awake);
+            }
+        }
+        pub fn sleep(self: *@This(), seconds: u32) !void {
+            if (self.reported_at != null) return error.Stop;
+            try self.b.sleep(seconds);
+        }
+    };
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var path_buf: [96]u8 = undefined;
+    const path = try std.fmt.bufPrint(&path_buf, ".zig-cache/tmp/{s}/bus", .{tmp.sub_path});
+    const address: Io.net.UnixAddress = try .init(path);
+    var server = try address.listen(io, .{});
+    defer server.deinit(io);
+
+    const S = struct {
+        fn one(i: Io, stream: Io.net.Stream, world: *World) Io.Cancelable!void {
+            serveStream(i, stream, world) catch {};
+        }
+        fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
+            while (true) {
+                const stream = try s.accept(i);
+                group.concurrent(i, one, .{ i, stream, world }) catch {
+                    stream.close(i);
+                    return error.ConcurrencyUnavailable;
+                };
+            }
+        }
+    };
+    var w: World = .{
+        .hang_connect = true,
+        .hang_connect_ms = 2300,
+        .hang_disconnect_ms = 1600,
+        .look_delay_ms = 800,
+        .connect_delay_ms = 3500,
+    };
+    var group: Io.Group = .init;
+    var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
+    defer {
+        served.cancel(io) catch {};
+        group.cancel(io);
+    }
+
+    var buf: [4096]u8 = undefined;
+    var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
+    var loop: Loop = .{ .b = &bluez };
+    reconcile.run(&loop);
+    served.cancel(io) catch {};
+    group.cancel(io);
+    try std.testing.expect(w.first_connect_at != null);
+    try std.testing.expect(loop.reported_at != null);
+    const elapsed_ms: i96 = @divTrunc(w.first_connect_at.?.durationTo(loop.reported_at.?).raw.nanoseconds, std.time.ns_per_ms);
+    const limit_ms: i96 = (@as(i96, bluez.connect_timeout_s) * 2 + reconcile.interval_s + 2 * reconcile.observe_s) * 1000;
+    try std.testing.expect(elapsed_ms <= limit_ms);
+    try std.testing.expect(w.connects == 3 and w.disconnects == 1);
 }

@@ -223,9 +223,10 @@ has the hub install, the client commands (including Windows) and the hardware ch
   `org.bluez.Error.Busy`) while the link stays `Connected: no`, the loop clears it with
   `Disconnect` and retries `Connect` in the same pass within the connect deadline. A retry
   still unanswered after reaching the radio leaves the pass to poll its post-connect
-  observation for the rest of its observe + connect + observe budget, so a link that lands
-  just after the deadline is reported connected instead of costing another pause; a poll
-  that ends without a link reports the observed link-down, never UNKNOWN. If `Disconnect`
+  observation for the rest of its observe + connect + observe budget, spacing its looks so
+  the last finishes inside that budget even when a look is slow; a link that lands just
+  after the deadline is reported connected instead of costing another pause; a poll that
+  ends without a link reports the observed link-down, never UNKNOWN. If `Disconnect`
   already used the whole deadline, the retry never reached the radio and the pass reports
   unreachable at once.
   `goluboytooth --once

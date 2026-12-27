@@ -57,7 +57,8 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   and retry share one 10 s connect budget. A retry that reached the radio and is still
   unanswered at that deadline may be landing, so the pass does not fail into another pause:
   its post-connect observation polls for the rest of the pass's observe + connect + observe
-  budget and reports the late link as connected, or the last observed link-down (never
+  budget, spacing its looks so the last finishes inside that budget even when a look is
+  slow, and reports the late link as connected, or the last observed link-down (never
   UNKNOWN) when the budget ends. If `Disconnect` consumed the whole deadline, no retry
   reached the radio and the pass reports unreachable at once.
   A timed-out `Connect` is not cancelled in advance on

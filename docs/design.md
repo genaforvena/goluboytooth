@@ -67,7 +67,8 @@ the retry all share the one 10 s connect deadline. A retry that reached the radi
 still unanswered at that deadline may be landing, so it does not fail the pass into
 another pause: the pass's post-connect observation polls until it sees the link or the
 pass's observe + connect + observe budget ends (using whatever the earlier observation and
-connect did not spend), reports a link that came up just after the deadline as connected,
+connect did not spend), spacing its looks so the last one finishes inside that budget even
+when a look is slow, reports a link that came up just after the deadline as connected,
 and otherwise reports the link-down it last observed, never UNKNOWN, inside the 29 s worst
 case. A `Disconnect` that itself consumed the whole deadline left no retry in flight, so
 the pass reports unreachable at once without polling. A
