@@ -412,7 +412,14 @@ start_capture_waiter() {
     # a read-write subscriber keeps its own writer side open across the probe.
     any_consumer() {
       kill -0 "$fan" 2>/dev/null || return 1
-      [ -f "$capattach" ] && return 0
+      if [ -f "$capattach" ]; then
+        # capattach means the fanout already holds a writer open on the primary FIFO,
+        # so a non-blocking probe writer cannot hand a listener EOF. It fails with
+        # ENXIO once the listener closes even when no audio ever flowed to notice a
+        # dead pipe; without this, the last close with no source would leave the card
+        # on the capture profile.
+        dd if=/dev/null of="$capturefifo" oflag=nonblock bs=1 count=1 2>/dev/null && return 0
+      fi
       for cfile in "$capturedir"/*; do
         [ -p "$cfile" ] || continue
         dd if=/dev/null of="$cfile" oflag=nonblock bs=1 count=1 2>/dev/null && return 0
@@ -443,6 +450,10 @@ start_capture_waiter() {
       rm -f "$capstop" 2>/dev/null || true
       while [ ! -f "$capgo" ]; do
         if ! any_consumer; then
+          # The last consumer closed before any recorder started (for example while the
+          # card reported no source). Record the session end so the bridge reaps this
+          # waiter and restores the playback profile instead of trusting a zombie pid.
+          printf '%s\n' 141 > "$capexit" 2>/dev/null || true
           stop_fan
           rm -f "$capreq" "$cap_pid_file" "$capraw" "$capfan" "$capattach" 2>/dev/null || true
           exit 0
@@ -452,6 +463,7 @@ start_capture_waiter() {
       IFS= read -r src_name < "$capgo" 2>/dev/null || src_name=""
       rm -f "$capgo" 2>/dev/null || true
       if [ -z "$src_name" ]; then
+        printf '%s\n' 141 > "$capexit" 2>/dev/null || true
         stop_fan
         rm -f "$capreq" "$cap_pid_file" "$capraw" "$capfan" "$capattach" "$capstop" 2>/dev/null || true
         exit 0

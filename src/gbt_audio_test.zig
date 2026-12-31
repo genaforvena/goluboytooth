@@ -618,6 +618,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\/bin/sh packaging/gbt-audio.sh & p=$!
                 \\i=0
                 \\while ! grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" 2>/dev/null; do
+                \\  if [ "${FAKE_NO_SOURCE:-0}" = 1 ] && grep -q '"capture_error":"no_capture_source"' "$GBT_STREAM_STATUS" 2>/dev/null; then break; fi
                 \\  /bin/sleep 0.05
                 \\  i=$((i+1))
                 \\  [ "$i" -ge 100 ] && break
@@ -625,7 +626,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\kill "$r" 2>/dev/null
                 \\wait "$r" 2>/dev/null
                 \\i=0
-                \\while { [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != a2dp-sink ] || ! grep -q '"capture_flowing":false' "$GBT_STREAM_STATUS" 2>/dev/null; } && [ "$i" -lt 100 ]; do
+                \\while { [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != a2dp-sink ] || ! grep -q '"capture_flowing":false' "$GBT_STREAM_STATUS" 2>/dev/null || ! grep -q '"capture_error":null' "$GBT_STREAM_STATUS" 2>/dev/null; } && [ "$i" -lt 100 ]; do
                 \\  /bin/sleep 0.05
                 \\  i=$((i+1))
                 \\done
@@ -674,6 +675,15 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\/bin/sleep 0.4
                 \\a2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
                 \\printf 'one_killed=%s\n' "$([ "$a2" -gt "$b2" ] && grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" && echo yes || echo no)" >> "$o.flags"
+                \\# A fresh reader on the killed subscriber's FIFO name must receive audio.
+                \\b1=$(wc -c < "$o.sub1" 2>/dev/null || echo 0)
+                \\( exec 3<>"$d/sub1.fifo"; exec cat <&3 >> "$o.sub1" ) & s1b=$!
+                \\i=0
+                \\while [ "$(wc -c < "$o.sub1" 2>/dev/null || echo 0)" -le "$b1" ] && [ "$i" -lt 60 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
+                \\printf 'reattached=%s\n' "$([ "$(wc -c < "$o.sub1" 2>/dev/null || echo 0)" -gt "$b1" ] && echo yes || echo no)" >> "$o.flags"
+                \\kill "$s1b" 2>/dev/null; wait "$s1b" 2>/dev/null
                 \\kill "$s2" 2>/dev/null; wait "$s2" 2>/dev/null
                 \\i=0
                 \\while { [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != "a2dp-sink" ] || ! grep -q '"capture_flowing":false' "$GBT_STREAM_STATUS" 2>/dev/null; } && [ "$i" -lt 100 ]; do
@@ -1449,6 +1459,24 @@ fn dumpMidClose(f: Fixture) void {
     );
 }
 
+test "capture listener closing without any flow restores playback" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .mid_close = true,
+        .no_source = true,
+        .link_word = "connected\n",
+    });
+    const st = try parseStream(arena, f.after_stream);
+    if (!std.mem.eql(u8, f.after_profile, "a2dp-sink\n")) dumpMidClose(f);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.after_profile);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expect(std.mem.find(u8, f.out, "capture profile restored to a2dp-sink") != null);
+}
+
 test "capture listener closing mid-capture stops a recorder that ignores EPIPE and restores playback" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
@@ -1696,6 +1724,7 @@ test "one capture serves the listener and recordings; closing or killing one kee
     try std.testing.expect(std.mem.find(u8, f.shared_flags, "all=yes") != null);
     try std.testing.expect(std.mem.find(u8, f.shared_flags, "primary_closed=yes") != null);
     try std.testing.expect(std.mem.find(u8, f.shared_flags, "one_killed=yes") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_flags, "reattached=yes") != null);
     try std.testing.expect(std.mem.find(u8, f.shared_primary, "ROOMSPEECH") != null);
     try std.testing.expect(std.mem.find(u8, f.shared_sub1, "ROOMSPEECH") != null);
     try std.testing.expect(std.mem.find(u8, f.shared_sub2, "ROOMSPEECH") != null);

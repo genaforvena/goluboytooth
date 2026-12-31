@@ -38,7 +38,6 @@ fn setAttached(path: [:0]const u8, on: bool) void {
 
 const Outlet = struct {
     used: bool = false,
-    banned: bool = false,
     seen: bool = false,
     fd: i32 = -1,
     name_len: usize = 0,
@@ -146,7 +145,10 @@ fn scanOutlets(io: Io, outlets: []Outlet, dir_path: []const u8) void {
         if (entry.kind != .named_pipe) continue;
         if (findOutlet(outlets, entry.name)) |o| {
             o.seen = true;
-            if (o.fd < 0 and !o.banned) {
+            if (o.fd < 0) {
+                // A dropped outlet may be re-attached under the same FIFO name by a
+                // new recorder. openSubscriber fails with ENXIO while no reader is
+                // present, so retrying it per scan only succeeds on a fresh reader.
                 const fd = openSubscriber(dir.handle, entry.name);
                 if (fd >= 0) o.fd = fd;
             }
@@ -222,7 +224,6 @@ pub fn run(
                     if (!writeAllFd(o.fd, chunk)) {
                         _ = linux.close(o.fd);
                         o.fd = -1;
-                        o.banned = true;
                     }
                 }
             },
