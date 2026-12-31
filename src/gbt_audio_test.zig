@@ -667,14 +667,28 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
                 \\  /bin/sleep 0.05; i=$((i+1))
                 \\done
                 \\printf 'all=%s\n' "$([ "$i" -lt 200 ] && echo yes || echo no)" > "$o.flags"
+                \\# The files get audio as soon as the recorder starts, before the bridge's
+                \\# first published capture_flowing:true tick; wait for the observable state
+                \\# instead of racing the verify interval.
+                \\i=0
+                \\while ! grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" 2>/dev/null && [ "$i" -lt 200 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
                 \\kill "$r" 2>/dev/null; wait "$r" 2>/dev/null
+                \\bm=$(stat -c %y "$GBT_STREAM_STATUS" 2>/dev/null)
                 \\b1=$(wc -c < "$o.sub1" 2>/dev/null || echo 0); b2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
-                \\/bin/sleep 0.4
+                \\i=0
+                \\while { [ "$(stat -c %y "$GBT_STREAM_STATUS" 2>/dev/null)" = "$bm" ] || [ "$(wc -c < "$o.sub1" 2>/dev/null || echo 0)" -le "$b1" ] || [ "$(wc -c < "$o.sub2" 2>/dev/null || echo 0)" -le "$b2" ]; } && [ "$i" -lt 100 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
                 \\a1=$(wc -c < "$o.sub1" 2>/dev/null || echo 0); a2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
                 \\printf 'primary_closed=%s\n' "$([ "$a1" -gt "$b1" ] && [ "$a2" -gt "$b2" ] && grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" && echo yes || echo no)" >> "$o.flags"
                 \\kill -9 "$s1" 2>/dev/null; wait "$s1" 2>/dev/null
                 \\b2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
-                \\/bin/sleep 0.4
+                \\i=0
+                \\while [ "$(wc -c < "$o.sub2" 2>/dev/null || echo 0)" -le "$b2" ] && [ "$i" -lt 100 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
                 \\a2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
                 \\printf 'one_killed=%s\n' "$([ "$a2" -gt "$b2" ] && grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" && echo yes || echo no)" >> "$o.flags"
                 \\# A fresh reader on the killed subscriber's FIFO name must receive audio.
