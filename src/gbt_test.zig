@@ -217,3 +217,70 @@ test "gbt rec WAVs stay playable after kill -9" {
     try checkWav(wav, 4096);
     try std.testing.expect(wav.len > 44 + 8192);
 }
+
+test "gbt rec idles after a pipe writer closes and still exits 0 on Ctrl-C" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    const exe = try gbtBinary(arena);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [4096]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+
+    var pcm: [4096]u8 = undefined;
+    for (0..pcm.len) |i| pcm[i] = if (i % 2 == 0) 0x34 else 0x12;
+    try tmp.dir.writeFile(io, .{ .sub_path = "good.dat", .data = &pcm });
+    const devices = try std.fmt.allocPrint(arena,
+        \\{{"endpoints":{{"good":{{"source":"pipe","path":"{s}/good.in"}}}}}}
+        \\
+    , .{root});
+    try tmp.dir.writeFile(io, .{ .sub_path = "devices.json", .data = devices });
+
+    var env = std.process.Environ.Map.init(arena);
+    try env.put("PATH", "/usr/bin:/bin");
+    try env.put("TMPDIR", root);
+    try env.put("GBT_DEVICES", try std.fmt.allocPrint(arena, "{s}/devices.json", .{root}));
+    try env.put("GBT_CAPTURE_DIR", try std.fmt.allocPrint(arena, "{s}/capture.d", .{root}));
+
+    // Write one block, close the writer (FIFO now always reports POLLHUP), keep gbt idle
+    // for a second and compare its CPU time; then Ctrl-C must still stop it cleanly.
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo good.in || exit 90
+        \\"{s}" rec good > out 2> err & gp=$!
+        \\exec 3>good.in
+        \\cat good.dat >&3
+        \\exec 3>&-
+        \\i=0
+        \\while [ "$(wc -c < good.wav 2>/dev/null || echo 0)" -lt 4140 ] && [ "$i" -lt 100 ]; do
+        \\  sleep 0.02; i=$((i+1))
+        \\done
+        \\t0=$(awk '{{print $14+$15}}' /proc/$gp/stat)
+        \\sleep 1
+        \\t1=$(awk '{{print $14+$15}}' /proc/$gp/stat)
+        \\printf 'ticks=%s\n' "$((t1-t0))" > cpu
+        \\kill -INT "$gp"
+        \\wait "$gp"; rc=$?
+        \\printf 'rc=%s\n' "$rc" > flags
+        \\exit 0
+    , .{exe});
+    _ = try runShell(arena, root, script, &env);
+
+    const flags = try tmp.dir.readFileAlloc(io, "flags", arena, .limited(1024));
+    try std.testing.expect(std.mem.indexOf(u8, flags, "rc=0") != null);
+    const cpu = try tmp.dir.readFileAlloc(io, "cpu", arena, .limited(1024));
+    try std.testing.expect(std.mem.startsWith(u8, cpu, "ticks="));
+    const ticks = try std.fmt.parseInt(u32, std.mem.trim(u8, cpu["ticks=".len..], " \n"), 10);
+    // Idle: ~50 polls/s costs well under 20 ticks (0.2 CPU-s) in one second;
+    // the bug burned the whole core (~100 ticks).
+    try std.testing.expect(ticks < 20);
+
+    const wav = try tmp.dir.readFileAlloc(io, "good.wav", arena, .limited(1 << 20));
+    try checkWav(wav, 0);
+    try std.testing.expectEqual(@as(usize, 44 + 4096), wav.len);
+    const gbt_err = try tmp.dir.readFileAlloc(io, "err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", gbt_err);
+}

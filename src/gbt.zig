@@ -269,14 +269,18 @@ pub fn main(init: std.process.Init) !u8 {
             continue;
         }
         if (perr == .INTR) continue;
+        var any_ready = false;
+        var progress = false;
         for (0..n) |i| {
             if ((fds[i].revents & (linux.POLL.IN | linux.POLL.HUP | linux.POLL.ERR)) == 0) continue;
+            any_ready = true;
             const rec = &active[i];
             if (rec.fd < 0) continue;
             const rc = linux.read(rec.fd, buf[0..].ptr, buf.len);
             switch (linux.errno(rc)) {
                 .SUCCESS => {
                     if (rc == 0) continue; // no writer yet / writer closed: wait, not an end
+                    progress = true;
                     const chunk = buf[0..rc];
                     // Whole s16 samples only: keep the WAV even.
                     const nbytes = chunk.len - (chunk.len % 2);
@@ -307,6 +311,8 @@ pub fn main(init: std.process.Init) !u8 {
                 else => continue,
             }
         }
+        // A FIFO with no writer polls POLLHUP immediately forever; don't spin on it.
+        if (any_ready and !progress) sleepMs(20);
     }
 
     for (active) |*rec| {
