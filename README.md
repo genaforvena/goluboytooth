@@ -175,9 +175,10 @@ has the hub install, the client commands (including Windows) and the hardware ch
   to `NAME.wav` (16 kHz mono s16le) until Ctrl-C/SIGTERM; the header is rewritten after every
   block so a `kill -9` leaves a playable file. A duplicated name is recorded once (the repeat is
   ignored, so the WAV is never reopened or clobbered, and a duplicate is never reported silent or
-  unknown). It reads only `endpoints` (the connect loop reads the same file's `speaker` object),
-  keeps running even when every named endpoint failed, and on exit names an unknown, absent or
-  silent endpoint on stderr and exits 1 while the good ones recorded. On the Mac,
+  unknown). It reads only `endpoints` (the connect loop reads the same file's `speaker` object)
+  and keeps running even when every named endpoint failed; an unknown or absent endpoint is
+  named on stderr as soon as the command starts, a silent one when the command ends, and the
+  exit code is 1 while the good ones recorded. On the Mac,
   `packaging/install-mac.sh` builds `packaging/mac-recorder.c` with the
   Mac's own clang and installs `gbt` and `mac-recorder` in `~/.local/bin`; `GBT_BIN_DIR` and
   `GBT_CLANG` override the destination and compiler. `packaging/gbt rec mac` runs the recorder and

@@ -303,12 +303,11 @@ until Ctrl-C/SIGTERM. The RIFF header is rewritten after every 4 KiB block, so a
 leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. A duplicated
 name on the command line is recorded once: the repeated argument is ignored, so the endpoint is
 opened once (never a second reader on the FIFO and never a clobbered WAV) and the duplicate is
-not reported as silent or unknown. An unknown name, an absent path or a source that delivered no
-non-zero samples is named on stderr
-(`gbt rec: NAME: unknown endpoint`, `absent`, `silent`) when the command ends, and the command
-exits 1 after the other named endpoints keep recording; it does not exit by itself when
-every named endpoint failed. All good endpoints exit 0. Wrong arguments print `usage: gbt rec
-NAME...` and exit 3.
+not reported as silent or unknown. An unknown name or an absent path is named on stderr as soon
+as the command starts (`gbt rec: NAME: unknown endpoint`, `absent`), and a source that delivered
+no non-zero samples is named as `silent` when the command ends; the command exits 1 while the
+other named endpoints keep recording, and it does not exit by itself when every named endpoint
+failed. All good endpoints exit 0. Wrong arguments print `usage: gbt rec NAME...` and exit 3.
 
 The fanout behind `capture` is `netaudio fanout PRIMARY DIR ATTACHED`, started by the bridge as
 `netaudio fanout <capture fifo> <capture dir> <attach file>`: it copies the capture stream from
