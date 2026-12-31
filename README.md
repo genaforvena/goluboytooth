@@ -169,10 +169,14 @@ has the hub install, the client commands (including Windows) and the hardware ch
 - The bridge owns the speaker capture path (`~/.config/goluboytooth/capture.fifo`), keeps playback
   on the speaker sink, and publishes link, stream and capture state in `stream-status`. `gbt-audio`
   takes no arguments: any argument (including `--help`) prints usage and exits 3 before starting.
+  It is the installed copy of `packaging/gbt-audio.sh`; `zig build` produces only `btsnoop`,
+  `leakcheck`, `goluboytooth`, `netaudio` and `gbt`.
 - `gbt rec NAME...` on the hub records named endpoints from the site file's `endpoints` object
-  to `NAME.wav` (16 kHz mono s16le) until Ctrl-C; the header is rewritten after every block so a
-  `kill -9` leaves a playable file. An unknown, absent or silent endpoint is named on stderr and
-  exits 1 while the others record.
+  to `NAME.wav` (16 kHz mono s16le) until Ctrl-C/SIGTERM; the header is rewritten after every
+  block so a `kill -9` leaves a playable file. It reads only `endpoints` (the connect loop reads
+  the same file's `speaker` object), keeps running even when every named endpoint failed, and
+  on exit names an unknown, absent or silent endpoint on stderr and exits 1 while the good ones
+  recorded.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect
@@ -227,7 +231,10 @@ line and exits 3; `netaudio send` with an invalid HOST exits 1 with
 integer from 0 to 100 (no leading zeros) exits 2 with `netaudio: volume must be an integer from
 0 to 100`. `netaudio meter LEVEL_FILE` copies stdin to stdout unchanged and writes the latest
 capture level to `LEVEL_FILE`; an unwritable `LEVEL_FILE` is silently ignored (exit 0), and a
-missing or extra argument prints the usage line and exits 3.
+missing or extra argument prints the usage line and exits 3. `netaudio fanout PRIMARY DIR
+ATTACHED` is the bridge's capture fan-out, not a command to run by hand: it copies stdin to the
+primary listener FIFO and every subscriber FIFO in `DIR` that has a reader, and creates
+`ATTACHED` while a primary listener is paired (`docs/deploy.md#hub-mesh-home`).
 
 - [Design](docs/design.md): what we are building and why
 - [Acceptance](docs/acceptance.md): what has to be true, row by row

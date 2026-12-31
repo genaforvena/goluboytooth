@@ -115,10 +115,12 @@ GBT_DEVICES="$PWD/.mishe-tauftauf/operator/devices.json" tools/install-hub.sh --
 ```
 
 This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mode 600), installs
-`goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, installs the WirePlumber drop-in
+`goluboytooth`, `netaudio`, `gbt` and `gbt-audio` in `~/.local/bin`, installs the WirePlumber drop-in
 `~/.config/wireplumber/bluetooth.lua.d/51-goluboytooth-no-logind.lua`
 (`bluez_monitor.properties["with-logind"] = false`), and enables two user units. It does
 not start or restart anything. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
+`zig build` produces only `btsnoop`, `leakcheck`, `goluboytooth`, `netaudio` and `gbt`;
+`gbt-audio` is the installed copy of `packaging/gbt-audio.sh`.
 
 The drop-in is required on this headless hub. Observed 2026-12-31: after the reboot at 07:58:13Z
 logind reported the seat state `lingering`, so WirePlumber 0.4 never created its BlueZ monitor
@@ -280,7 +282,9 @@ The user manager has linger enabled, so the enabled units start on hub boot with
 
 ### Record named endpoints on the hub (row 8.2)
 
-The site file may carry an `endpoints` object mapping names to sources, for example:
+The site file may carry an `endpoints` object mapping names to sources, for example a whole
+working site file for recording (the `speaker` object is not needed by `gbt rec`; the connect
+loop that watches the same file does need its own `{"speaker": {"address": "..."}}`):
 
 ```json
 {"endpoints": {"bose": {"source": "capture"},
@@ -290,13 +294,20 @@ The site file may carry an `endpoints` object mapping names to sources, for exam
 `capture` creates `<capture-dir>/<name>.fifo` (`GBT_CAPTURE_DIR`, default
 `~/.config/goluboytooth/capture.d`) and reads it as one subscriber of the shared Bose capture
 fanout, so Mishe's listener keeps working; `pipe` reads an existing FIFO or stream path. `gbt rec
-NAME...` writes `NAME.wav` (16 kHz mono s16le PCM) in the current directory for each named
-endpoint until Ctrl-C/SIGTERM. The RIFF header is rewritten after every 4 KiB block, so a
-`kill -9` leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. An
-unknown name, an absent path or a source that delivered no non-zero samples is named on stderr
-(`gbt rec: NAME: unknown endpoint`, `absent`, `silent`) and the command exits 1 after the other
-named endpoints keep recording; all good endpoints exit 0. Wrong arguments print `usage: gbt
-rec NAME...` and exit 3.
+NAME...` reads the site file (`GBT_DEVICES`, default `~/.config/goluboytooth/devices.json`)
+and writes `NAME.wav` (16 kHz mono s16le PCM) in the current directory for each named endpoint
+until Ctrl-C/SIGTERM. The RIFF header is rewritten after every 4 KiB block, so a `kill -9`
+leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. An unknown
+name, an absent path or a source that delivered no non-zero samples is named on stderr
+(`gbt rec: NAME: unknown endpoint`, `absent`, `silent`) when the command ends, and the command
+exits 1 after the other named endpoints keep recording; it does not exit by itself when
+every named endpoint failed. All good endpoints exit 0. Wrong arguments print `usage: gbt rec
+NAME...` and exit 3.
+
+The fanout behind `capture` is `netaudio fanout PRIMARY DIR ATTACHED`, started by the bridge as
+`netaudio fanout <capture fifo> <capture dir> <attach file>`: it copies the capture stream from
+stdin to the primary listener FIFO and to every subscriber FIFO in `DIR` that has a reader, and
+creates `ATTACHED` while a primary listener is paired. It is run by the bridge, not by hand.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
 leaves the speaker alone, and leaving the field out (or removing it) means `true`, without
@@ -384,7 +395,7 @@ zig build -j2 -Doptimize=ReleaseSafe -Dtarget=aarch64-macos
 Keep `-j2` (or `-j1`): on the hub's 2 cores, Zig 0.17.1's default job count stalled the
 cross-build for more than 2 minutes with no output, while `-j2` finished in about 30 s and `-j1`
 in about 48 s from a cold cache. Re-run on 2026-12-19: it finished in 28 s and produced a
-`Mach-O 64-bit arm64 executable`. The build produces all four executables; only `netaudio` is
+`Mach-O 64-bit arm64 executable`. The build produces all five executables; only `netaudio` is
 needed on the Mac.
 
 Then copy `zig-out/bin/netaudio` to the iMac. The sender reads raw s16le, 48000 Hz, stereo from
@@ -407,7 +418,7 @@ then streams and exits 0 at EOF. Failure exits 1 with one stderr line:
 - `netaudio: input is not whole s16le stereo frames` when stdin is not a multiple of 4 bytes.
 
 An invalid PORT (on `send` or `receive`) or receive ADDR prints the usage line
-`usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE`
+`usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE | netaudio fanout PRIMARY DIR ATTACHED`
 and exits 3. On `send` the PORT argument is optional and defaults to 47990; a port is 1 to 65535
 (0 is refused on both `send` and `receive`). An invalid or
 unresolvable HOST on `send` is not a usage error: it exits 1 with
@@ -420,6 +431,12 @@ with the latest half-second window's content level; if `LEVEL_FILE` cannot be wr
 ignored and the command still copies and exits 0, so a failed meter write shows up only as a
 missing or stale level file. `netaudio meter` with no path or an extra argument prints the usage
 line and exits 3.
+
+`netaudio fanout PRIMARY DIR ATTACHED` is the bridge's capture fan-out, not a command to run by
+hand: it copies the capture stream from stdin (raw s16le mono 16 kHz) to the primary listener
+FIFO `PRIMARY` and to every subscriber FIFO in `DIR` that has a reader, and creates `ATTACHED`
+while a primary listener is paired (see the row 8.2 section above). Any other argument count
+prints the usage line and exits 3.
 
 The probe is a startup check; a link gap after audio starts is still buffered by the hub, so a
 short gap loses no audio and does not stop the sender.
@@ -456,7 +473,7 @@ Build the sender on the hub (no Windows toolchain is needed):
 zig build -j2 -Doptimize=ReleaseSafe -Dtarget=x86_64-windows --prefix zig-out/windows
 ```
 
-The build produces all four executables (plus their `.pdb` files): `zig-out/windows/bin/netaudio.exe`
+The build produces all five executables (plus their `.pdb` files): `zig-out/windows/bin/netaudio.exe`
 is the only one needed on Windows. It is a PE32+ x86-64 console executable, Zig standard library
 only (verified on the hub 2026-12-31: about 10 s; 2026-12-19: about 27 s). Copy it to the
 Windows box. That machine never pairs with the
