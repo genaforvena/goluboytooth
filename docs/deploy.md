@@ -309,6 +309,32 @@ The fanout behind `capture` is `netaudio fanout PRIMARY DIR ATTACHED`, started b
 stdin to the primary listener FIFO and to every subscriber FIFO in `DIR` that has a reader, and
 creates `ATTACHED` while a primary listener is paired. It is run by the bridge, not by hand.
 
+### Record the Mac mic over SSH (row 8.3)
+
+Give the hub's `mac` endpoint a pipe path, for example
+`{"endpoints": {"mac": {"source": "pipe", "path": "/home/USER/.config/goluboytooth/capture.d/mac.fifo"}}}`.
+On the Mac, `packaging/gbt rec mac` runs the Mac recorder built from `packaging/mac-recorder.c`
+with the Mac's own clang (raw s16le mono 16 kHz on stdout; Zig on the hub ships no Darwin
+AudioToolbox framework or SDK, so this is the small C exception in [Design](design.md)):
+
+```sh
+clang -O2 -Wall -Wextra -o mac-recorder packaging/mac-recorder.c \
+  -framework AudioToolbox -framework CoreFoundation
+GBT_HUB=user@hub GBT_MAC_FIFO=/home/USER/.config/goluboytooth/capture.d/mac.fifo \
+  ./packaging/gbt rec mac
+```
+
+`GBT_RECORDER` overrides the recorder path (default `mac-recorder` next to `gbt`). The launcher
+connects over `ssh -T`: the remote side creates the FIFO if missing, opens it for writing (which
+blocks until the hub reader attaches), prints `ready`, and execs `cat > FIFO`; only after `ready`
+does the launcher start the recorder, so the Mac mic is not opened while no hub reader is
+asking. The hub's `gbt rec mac` reads the same pipe endpoint and writes `mac.wav`. The recording
+is crash-only: Ctrl-C stops the launcher and recorder; if SSH, the hub reader or the recorder
+dies, the closed pipe makes the other end stop by itself; if the Mac launcher is killed even with
+`kill -9`, the recorder sees its parent gone and releases the mic. The launcher exits 0 on
+Ctrl-C, 1 when the stream or recorder failed, on an unknown endpoint (named on stderr), or when
+`GBT_HUB` or the recorder is missing (named on stderr), and 3 on bad arguments.
+
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
 leaves the speaker alone, and leaving the field out (or removing it) means `true`, without
 restarting the service. A file the loop cannot read is not "no speaker": the loop prints

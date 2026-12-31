@@ -1,0 +1,129 @@
+#!/bin/sh
+# gbt: house-audio launcher installed on the Mac (row 8.3).
+# usage: gbt rec NAME...
+#
+# `gbt rec mac` runs the sibling `mac-recorder` (raw s16le mono 16 kHz from the Mac's default
+# input) and sends the stream over SSH into the hub's `mac` pipe endpoint. The remote side
+# creates the FIFO if missing and execs `cat > FIFO`; the hub's `gbt rec mac` reads that FIFO.
+#
+# Environment:
+#   GBT_HUB       SSH destination of the hub (alias or user@host); required
+#   GBT_MAC_FIFO  FIFO path on the hub; default ~/.config/goluboytooth/capture.d/mac.fifo
+#   GBT_RECORDER  local recorder binary; default mac-recorder next to this script
+#
+# Crash-only: if SSH or either end dies, the pipe closes, the recorder stops and the mic is
+# released; if the recorder stops, the remote cat sees EOF and the connection ends.
+set -u
+
+usage() {
+    printf 'usage: gbt rec NAME...\n' >&2
+    exit 3
+}
+
+if [ "$#" -lt 2 ] || [ "$1" != rec ]; then
+    usage
+fi
+shift
+for name do
+    case $name in
+        -*) usage ;;
+    esac
+done
+
+script_dir=$(CDPATH= cd "$(dirname "$0")" && pwd) || exit 1
+recorder=${GBT_RECORDER:-$script_dir/mac-recorder}
+
+shquote() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+send_mac() {
+    hub=${GBT_HUB:-}
+    if [ -z "$hub" ]; then
+        printf 'gbt rec: mac: GBT_HUB is not set\n' >&2
+        exit 1
+    fi
+    if [ ! -x "$recorder" ]; then
+        printf 'gbt rec: mac: recorder not found: %s\n' "$recorder" >&2
+        exit 1
+    fi
+    fifo=${GBT_MAC_FIFO:-~/.config/goluboytooth/capture.d/mac.fifo}
+    remote_script='p=$1
+case "$p" in
+  "~") p=$HOME ;;
+  "~/"*) p=$HOME/${p#\~/} ;;
+esac
+if [ ! -p "$p" ]; then
+  mkdir -p "$(dirname "$p")" || exit 1
+  mkfifo -m 600 "$p" || exit 1
+fi
+exec 3>"$p" || exit 1
+printf "ready\n"
+exec cat >&3'
+    remote_cmd="sh -c $(shquote "$remote_script") sh $(shquote "$fifo")"
+
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gbt.XXXXXX") || exit 1
+    audio=$tmp/audio
+    ready=$tmp/ready
+    if ! mkfifo "$audio" "$ready"; then
+        rm -rf "$tmp"
+        exit 1
+    fi
+    rpid=
+    spid=
+    stop() {
+        trap - INT TERM HUP
+        if [ -n "$spid" ]; then
+            kill "$spid" 2>/dev/null
+            wait "$spid" 2>/dev/null
+        fi
+        if [ -n "$rpid" ]; then
+            kill "$rpid" 2>/dev/null
+            wait "$rpid" 2>/dev/null
+        fi
+        exec 9>&- 2>/dev/null
+        rm -rf "$tmp"
+        exit 0
+    }
+    trap stop INT TERM HUP
+    # Hold the audio FIFO open only so SSH can open its stdin before the recorder starts.
+    # The remote side prints ready after opening the hub FIFO for writing, which blocks until
+    # the hub reader attaches; until then the recorder is not started and the mic is closed.
+    exec 9<>"$audio"
+    ( exec 9>&-; exec ssh -T "$hub" "$remote_cmd" < "$audio" > "$ready" ) &
+    spid=$!
+    if ! IFS= read -r line < "$ready" || [ "${line:-}" != ready ]; then
+        kill "$spid" 2>/dev/null
+        wait "$spid" 2>/dev/null
+        exec 9>&-
+        trap - INT TERM HUP
+        rm -rf "$tmp"
+        exit 1
+    fi
+    ( exec 9>&-; exec "$recorder" > "$audio" ) &
+    rpid=$!
+    exec 9>&-
+    wait "$spid"
+    src=$?
+    kill "$rpid" 2>/dev/null
+    wait "$rpid"
+    rrc=$?
+    trap - INT TERM HUP
+    rm -rf "$tmp"
+    if [ "$src" -eq 0 ] && [ "$rrc" -eq 0 ]; then
+        exit 0
+    fi
+    exit 1
+}
+
+status=0
+for name do
+    case $name in
+        mac) send_mac ;;
+        *)
+            printf 'gbt rec: %s: unknown endpoint\n' "$name" >&2
+            status=1
+            ;;
+    esac
+done
+exit "$status"

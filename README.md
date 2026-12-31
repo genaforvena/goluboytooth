@@ -176,7 +176,9 @@ has the hub install, the client commands (including Windows) and the hardware ch
   block so a `kill -9` leaves a playable file. It reads only `endpoints` (the connect loop reads
   the same file's `speaker` object), keeps running even when every named endpoint failed, and
   on exit names an unknown, absent or silent endpoint on stderr and exits 1 while the good ones
-  recorded.
+  recorded. On the Mac, `packaging/gbt rec mac` runs the clang-built `packaging/mac-recorder.c`
+  and pipes its raw stream over SSH (`GBT_HUB`, remote FIFO `GBT_MAC_FIFO`) into the hub's `mac`
+  pipe endpoint; SSH, hub-reader, recorder or launcher death stops the mic and connection.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect

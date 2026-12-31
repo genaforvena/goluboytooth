@@ -1,5 +1,6 @@
-//! No-radio tests for `gbt rec` (row 8.2): fake endpoint streams in a temporary site file
-//! exercise the WAV writer, Ctrl-C exit status and kill -9 playability.
+//! No-radio tests for `gbt rec` (rows 8.2 and 8.3): fake endpoint streams in a temporary site
+//! file exercise the WAV writer, Ctrl-C exit status and kill -9 playability; a fake SSH and
+//! fake Mac recorder exercise the Mac mic endpoint and its crash-only lifecycle.
 const std = @import("std");
 
 var built = false;
@@ -283,4 +284,405 @@ test "gbt rec idles after a pipe writer closes and still exits 0 on Ctrl-C" {
     try std.testing.expectEqual(@as(usize, 44 + 4096), wav.len);
     const gbt_err = try tmp.dir.readFileAlloc(io, "err", arena, .limited(1 << 20));
     try std.testing.expectEqualStrings("", gbt_err);
+}
+
+const fake_ssh =
+    \\#!/bin/sh
+    \\printf '%s\n' "$$" > "$FAKE_SSH_PID"
+    \\for last do :; done
+    \\exec sh -c "$last"
+;
+const fake_recorder =
+    \\#!/bin/sh
+    \\parent=$PPID
+    \\printf '%s\n' "$$" > "$FAKE_REC_PID"
+    \\trap 'printf closed > "$FAKE_REC_CLOSED"; exit 0' EXIT
+    \\trap 'exit 0' INT TERM HUP
+    \\while :; do
+    \\  now=$(awk '/^PPid:/ {print $2}' /proc/$$/status)
+    \\  [ "$now" = "$parent" ] || exit 0
+    \\  cat "$FAKE_PCM" || exit 0
+    \\  sleep 0.02 || exit 0
+    \\done
+;
+
+const MacHarness = struct {
+    root: []const u8,
+    exe: []const u8,
+    mac_gbt: []const u8,
+    env: std.process.Environ.Map,
+};
+
+/// A temporary site file with `mac` as a pipe endpoint, fake `ssh` and fake `mac-recorder`.
+fn setupMacHarness(arena: std.mem.Allocator, tmp: *std.testing.TmpDir) !MacHarness {
+    const io = std.testing.io;
+    const exe = try gbtBinary(arena);
+    const mac_gbt = try std.Io.Dir.cwd().realPathFileAlloc(io, "packaging/gbt", arena);
+    var root_buf: [4096]u8 = undefined;
+    const root_len = try tmp.dir.realPath(io, &root_buf);
+    const root = try arena.dupe(u8, root_buf[0..root_len]);
+
+    var pcm: [4096]u8 = undefined;
+    for (0..pcm.len) |i| pcm[i] = if (i % 2 == 0) 0x34 else 0x12;
+    try tmp.dir.writeFile(io, .{ .sub_path = "pcm.dat", .data = &pcm });
+    try tmp.dir.createDirPath(io, "bin");
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/ssh", .data = fake_ssh });
+    try tmp.dir.writeFile(io, .{ .sub_path = "fakerec", .data = fake_recorder });
+    const devices = try std.fmt.allocPrint(arena,
+        \\{{"endpoints":{{"mac":{{"source":"pipe","path":"{s}/mac.fifo"}}}}}}
+        \\
+    , .{root});
+    try tmp.dir.writeFile(io, .{ .sub_path = "devices.json", .data = devices });
+
+    var env = std.process.Environ.Map.init(arena);
+    try env.put("PATH", try std.fmt.allocPrint(arena, "{s}/bin:/usr/bin:/bin", .{root}));
+    try env.put("TMPDIR", root);
+    try env.put("GBT_DEVICES", try std.fmt.allocPrint(arena, "{s}/devices.json", .{root}));
+    try env.put("GBT_CAPTURE_DIR", try std.fmt.allocPrint(arena, "{s}/capture.d", .{root}));
+    try env.put("GBT_HUB", "fakehub");
+    try env.put("GBT_MAC_FIFO", try std.fmt.allocPrint(arena, "{s}/mac.fifo", .{root}));
+    try env.put("GBT_RECORDER", try std.fmt.allocPrint(arena, "{s}/fakerec", .{root}));
+    try env.put("FAKE_PCM", try std.fmt.allocPrint(arena, "{s}/pcm.dat", .{root}));
+    try env.put("FAKE_REC_PID", try std.fmt.allocPrint(arena, "{s}/rec.pid", .{root}));
+    try env.put("FAKE_REC_CLOSED", try std.fmt.allocPrint(arena, "{s}/rec.closed", .{root}));
+    try env.put("FAKE_SSH_PID", try std.fmt.allocPrint(arena, "{s}/ssh.pid", .{root}));
+    const chmod = try runShell(arena, root, "chmod +x bin/ssh fakerec", &env);
+    if (chmod.code != 0) return error.ChmodFailed;
+    return .{ .root = root, .exe = exe, .mac_gbt = mac_gbt, .env = env };
+}
+
+fn readResult(arena: std.mem.Allocator, tmp: *std.testing.TmpDir) ![]const u8 {
+    return try tmp.dir.readFileAlloc(std.testing.io, "result", arena, .limited(4096));
+}
+
+test "gbt rec mac sends the Mac mic over fake SSH into the hub mac endpoint and stops on Ctrl-C" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\size_before=$(wc -c < mac.wav 2>/dev/null || echo 0)
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\sleep 0.2
+        \\rpid=$(cat rec.pid 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'size=%s mrc=%s hrc=%s rec_alive=%s closed=%s\n' \
+        \\  "$size_before" "$mrc" "$hrc" "$rec_alive" "$closed" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+    const size_txt = std.mem.sliceTo(result, ' ');
+    const before = try std.fmt.parseInt(usize, size_txt["size=".len..], 10);
+    try std.testing.expect(before >= 8192);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+    const hub_err = try tmp.dir.readFileAlloc(io, "hub.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", hub_err);
+    const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", mac_err);
+}
+
+test "gbt rec mac stops the recorder when the SSH connection dies" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\kill -9 "$(cat ssh.pid)"
+        \\wait "$mpid"; mrc=$?
+        \\sleep 0.2
+        \\rpid=$(cat rec.pid 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\if kill -0 "$hpid" 2>/dev/null; then hub_alive=yes; else hub_alive=no; fi
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'mrc=%s hrc=%s rec_alive=%s closed=%s hub_alive=%s\n' \
+        \\  "$mrc" "$hrc" "$rec_alive" "$closed" "$hub_alive" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hub_alive=yes") != null);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+    const hub_err = try tmp.dir.readFileAlloc(io, "hub.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", hub_err);
+}
+
+test "gbt rec mac stops the recorder when the hub reader dies" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\wait "$mpid"; mrc=$?
+        \\sleep 0.2
+        \\rpid=$(cat rec.pid 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\printf 'mrc=%s hrc=%s rec_alive=%s closed=%s\n' "$mrc" "$hrc" "$rec_alive" "$closed" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=1") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+    const hub_err = try tmp.dir.readFileAlloc(io, "hub.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", hub_err);
+}
+
+test "gbt rec mac ends the hub stream when the recorder dies" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\kill -TERM "$(cat rec.pid)"
+        \\wait "$mpid"; mrc=$?
+        \\sleep 0.2
+        \\if kill -0 "$hpid" 2>/dev/null; then hub_alive=yes; else hub_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'mrc=%s hrc=%s hub_alive=%s closed=%s\n' "$mrc" "$hrc" "$hub_alive" "$closed" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hub_alive=yes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+}
+
+test "gbt rec mac stops the recorder when the Mac client is killed" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\kill -9 "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\i=0
+        \\while [ ! -f rec.closed ] && [ "$i" -lt 100 ]; do
+        \\  sleep 0.02; i=$((i+1))
+        \\done
+        \\sleep 0.2
+        \\rpid=$(cat rec.pid 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\if kill -0 "$hpid" 2>/dev/null; then hub_alive=yes; else hub_alive=no; fi
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'mrc=%s hrc=%s rec_alive=%s closed=%s hub_alive=%s\n' \
+        \\  "$mrc" "$hrc" "$rec_alive" "$closed" "$hub_alive" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hub_alive=yes") != null);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+    const hub_err = try tmp.dir.readFileAlloc(io, "hub.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", hub_err);
+}
+
+test "gbt rec mac waits for a hub reader before opening the mic" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\sleep 0.5
+        \\if [ -f rec.pid ]; then early=yes; else early=no; fi
+        \\if [ -f mac.wav ]; then wav_early=yes; else wav_early=no; fi
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\sleep 0.2
+        \\rpid=$(cat rec.pid 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\closed=$(cat rec.closed 2>/dev/null || echo NO)
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'early=%s wav_early=%s mrc=%s hrc=%s rec_alive=%s closed=%s\n' \
+        \\  "$early" "$wav_early" "$mrc" "$hrc" "$rec_alive" "$closed" > result
+        \\exit 0
+    , .{ h.mac_gbt, h.exe });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "early=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "wav_early=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "closed=closed") != null);
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+    const hub_err = try tmp.dir.readFileAlloc(io, "hub.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", hub_err);
+    const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", mac_err);
+}
+
+test "gbt rec mac exits cleanly on Ctrl-C while waiting for a hub reader" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\sleep 0.3
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\if [ -f rec.pid ]; then opened=yes; else opened=no; fi
+        \\if [ -f mac.wav ]; then wav=yes; else wav=no; fi
+        \\printf 'mrc=%s opened=%s wav=%s\n' "$mrc" "$opened" "$wav" > result
+        \\exit 0
+    , .{h.mac_gbt});
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "opened=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "wav=no") != null);
+    const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", mac_err);
 }

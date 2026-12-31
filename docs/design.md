@@ -49,7 +49,10 @@ last listener closes.
 
 The Mac is macOS 10.13.6 with `clang` and `swiftc` but no ffmpeg or sox. Its recorder is Zig if Zig
 can produce a binary that runs there without downloading an SDK; otherwise it is one small C file
-built on the Mac by its own `clang`, and that is the written reason for the exception.
+built on the Mac by its own `clang`, and that is the written reason for the exception. Zig 0.17.1 on
+the hub bundles only Darwin's `libSystem` stub and libc headers, not the AudioToolbox framework or
+macOS SDK headers, so the recorder is `packaging/mac-recorder.c`, built on the Mac with its own
+`clang` (AudioQueue, raw s16le mono 16 kHz on stdout).
 
 ## Model
 
