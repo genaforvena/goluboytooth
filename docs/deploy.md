@@ -331,9 +331,12 @@ does the launcher start the recorder, so the Mac mic is not opened while no hub 
 asking. The hub's `gbt rec mac` reads the same pipe endpoint and writes `mac.wav`. The recording
 is crash-only: Ctrl-C stops the launcher and recorder; if SSH, the hub reader or the recorder
 dies, the closed pipe makes the other end stop by itself; if the Mac launcher is killed even with
-`kill -9`, the recorder sees its parent gone and releases the mic. The launcher exits 0 on
-Ctrl-C, 1 when the stream or recorder failed, on an unknown endpoint (named on stderr), or when
-`GBT_HUB` or the recorder is missing (named on stderr), and 3 on bad arguments.
+`kill -9`, the recorder sees its parent gone and releases the mic. The launcher stops `ssh` and the
+recorder with SIGTERM only, with no SIGKILL fallback: if either ignores SIGTERM, Ctrl-C (or
+SIGTERM to the launcher) waits until it exits by itself (row 8.3 is back to `todo` for this).
+The launcher exits 0 on Ctrl-C, 1 when the stream or recorder failed, on an unknown endpoint
+(named on stderr), or when `GBT_HUB` or the recorder is missing (named on stderr), and 3 on bad
+arguments.
 
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
 leaves the speaker alone, and leaving the field out (or removing it) means `true`, without
