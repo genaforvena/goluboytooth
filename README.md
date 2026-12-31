@@ -173,10 +173,12 @@ has the hub install, the client commands (including Windows) and the hardware ch
   `leakcheck`, `goluboytooth`, `netaudio` and `gbt`.
 - `gbt rec NAME...` on the hub records named endpoints from the site file's `endpoints` object
   to `NAME.wav` (16 kHz mono s16le) until Ctrl-C/SIGTERM; the header is rewritten after every
-  block so a `kill -9` leaves a playable file. It reads only `endpoints` (the connect loop reads
-  the same file's `speaker` object), keeps running even when every named endpoint failed, and
-  on exit names an unknown, absent or silent endpoint on stderr and exits 1 while the good ones
-  recorded. On the Mac, `packaging/install-mac.sh` builds `packaging/mac-recorder.c` with the
+  block so a `kill -9` leaves a playable file. A duplicated name is recorded once (the repeat is
+  ignored, so the WAV is never reopened or clobbered, and a duplicate is never reported silent or
+  unknown). It reads only `endpoints` (the connect loop reads the same file's `speaker` object),
+  keeps running even when every named endpoint failed, and on exit names an unknown, absent or
+  silent endpoint on stderr and exits 1 while the good ones recorded. On the Mac,
+  `packaging/install-mac.sh` builds `packaging/mac-recorder.c` with the
   Mac's own clang and installs `gbt` and `mac-recorder` in `~/.local/bin`; `GBT_BIN_DIR` and
   `GBT_CLANG` override the destination and compiler. `packaging/gbt rec mac` runs the recorder and
   pipes its raw stream over SSH (`GBT_HUB`, remote FIFO `GBT_MAC_FIFO`) into the hub's `mac`

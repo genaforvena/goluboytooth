@@ -300,8 +300,11 @@ fanout, so Mishe's listener keeps working; `pipe` reads an existing FIFO or stre
 NAME...` reads the site file (`GBT_DEVICES`, default `~/.config/goluboytooth/devices.json`)
 and writes `NAME.wav` (16 kHz mono s16le PCM) in the current directory for each named endpoint
 until Ctrl-C/SIGTERM. The RIFF header is rewritten after every 4 KiB block, so a `kill -9`
-leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. An unknown
-name, an absent path or a source that delivered no non-zero samples is named on stderr
+leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. A duplicated
+name on the command line is recorded once: the repeated argument is ignored, so the endpoint is
+opened once (never a second reader on the FIFO and never a clobbered WAV) and the duplicate is
+not reported as silent or unknown. An unknown name, an absent path or a source that delivered no
+non-zero samples is named on stderr
 (`gbt rec: NAME: unknown endpoint`, `absent`, `silent`) when the command ends, and the command
 exits 1 after the other named endpoints keep recording; it does not exit by itself when
 every named endpoint failed. All good endpoints exit 0. Wrong arguments print `usage: gbt rec
