@@ -15,7 +15,9 @@
 //! `receive() ![]const u8`, `speaker_up() bool` and `emit([]const u8) !void` can drive it, so the
 //! tests run against a fake with its own clock and no radio and no network.
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
+const fanout = if (builtin.os.tag == .linux) @import("fanout.zig") else struct {};
 
 /// Samples per second in inter-leaved stereo s16.
 pub const sample_rate = 48000;
@@ -1255,7 +1257,7 @@ pub fn main(init: std.process.Init) !u8 {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var buffer: [512]u8 = undefined;
     var stdout: std.Io.File.Writer = .init(.stdout(), init.io, &buffer);
-    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE\n";
+    const usage = "usage: netaudio send HOST [PORT] | netaudio receive ADDR PORT STATUS_FILE | netaudio volume [0..100] | netaudio meter LEVEL_FILE | netaudio fanout PRIMARY DIR ATTACHED\n";
     if (args.len >= 2 and std.mem.eql(u8, args[1], "volume") and args.len <= 3) {
         const path = try volumePath(init.arena.allocator(), init.environ_map);
         if (args.len == 2) {
@@ -1283,6 +1285,12 @@ pub fn main(init: std.process.Init) !u8 {
     }
     if (args.len == 3 and std.mem.eql(u8, args[1], "meter")) {
         return try runMeter(init.io, args[2]);
+    }
+    if (builtin.os.tag == .linux) {
+        if (args.len == 5 and std.mem.eql(u8, args[1], "fanout")) {
+            var stop = std.atomic.Value(bool).init(false);
+            return try fanout.run(init.io, init.arena.allocator(), args[2], args[3], args[4], std.posix.STDIN_FILENO, &stop);
+        }
     }
     if (args.len >= 2 and std.mem.eql(u8, args[1], "send") and (args.len == 3 or args.len == 4)) {
         const port: u16 = if (args.len == 4) parsePort(args[3]) orelse {

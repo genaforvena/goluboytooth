@@ -34,6 +34,7 @@ stream_tmp="${streamfile}.tmp.$$"
 errfile="${TMPDIR:-/tmp}/gbt-audio-err.$$"
 streamfifo="${TMPDIR:-/tmp}/gbt-audio-stream.$$"
 capturefifo="${GBT_CAPTURE_FIFO:-${XDG_CONFIG_HOME:-$HOME/.config}/goluboytooth/capture.fifo}"
+capturedir="${GBT_CAPTURE_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/goluboytooth/capture.d}"
 # HFP mSBC delivers comfort noise instead of room speech on the Bose; CVSD carries speech.
 capture_profile="${GBT_CAPTURE_PROFILE:-headset-head-unit-cvsd}"
 playback_profile="${GBT_PLAYBACK_PROFILE:-a2dp-sink}"
@@ -43,6 +44,8 @@ capstop="${streamfile}.capture-stop.$$"
 capexit="${streamfile}.capture-exit.$$"
 cap_pid_file="${streamfile}.capture.pid"
 capraw="${streamfile}.capture.raw"
+capfan="${streamfile}.capture.fan"
+capattach="${streamfile}.capture.primary"
 caplevel="${streamfile}.capture.level"
 caperr="${TMPDIR:-/tmp}/gbt-capture-err.$$"
 capture_target=""
@@ -103,7 +106,7 @@ cleanup() {
     pactl set-card-profile "$card" "$playback_profile" 2>/dev/null || true
     switched_profile=0
   fi
-  rm -f "$stream_tmp" "$errfile" "$streamfifo" "$capreq" "$capgo" "$capstop" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$caplevel"
+  rm -f "$stream_tmp" "$errfile" "$streamfifo" "$capreq" "$capgo" "$capstop" "$capexit" "$caperr" "$cap_pid_file" "$capraw" "$capfan" "$capattach" "$caplevel"
 }
 trap cleanup EXIT
 trap 'cleanup; exit 0' INT TERM
@@ -125,6 +128,7 @@ want=$(printf '%s' "$rawaddr" | tr 'A-F' 'a-f' | tr -d ':-_')
 # The listener target is a stable named pipe. Opening it for reading starts a capture
 # session on the speaker's HFP source; closing it restores the A2DP playback profile.
 mkdir -p "$(dirname "$capturefifo")" 2>/dev/null || true
+mkdir -p "$capturedir" 2>/dev/null || true
 if [ -e "$capturefifo" ] && [ ! -p "$capturefifo" ]; then
   capture_target_ok=0
 elif [ -e "$capturefifo" ]; then
@@ -337,19 +341,22 @@ reap_orphan_capture() {
   rm -f "$streamfile".capture* 2>/dev/null || true
 }
 
-# Own one capture session in a background subshell. Opening the FIFO for writing blocks until a
-# listener opens it; the same descriptor is then handed to the capture meter, which forwards
-# pw-record's bytes into it while publishing the capture content level. A vanished reader is
-# detected with a zero-byte non-blocking open of the FIFO (GNU dd oflag=nonblock fails with
-# ENXIO when no reader exists), so no probe bytes ever enter the audio stream. The waiter stops
-# the recorder with TERM and escalates to KILL after one second, records exit status 141 for a
-# closed listener, and runs pw-record into the already-open fd. The bridge writes the source
-# name to capgo when ready.
+# Own one capture session in a background subshell. Any consumer present (a reader of the
+# primary capture FIFO or of a subscriber FIFO in capturedir) starts a session: switch the card
+# to a source-capable profile and stream one pw-record copy through `netaudio meter` and
+# `netaudio fanout`, which copies it to the primary FIFO and every live subscriber FIFO. The
+# fanout pairs with the primary listener by a blocking write open and creates capattach while
+# that pair is open; subscriber presence is a zero-byte non-blocking write open of the FIFO
+# (GNU dd oflag=nonblock fails with ENXIO when no reader exists), so no probe bytes ever enter
+# the audio stream. The session ends only when the last consumer closes; transient recorder
+# failures keep the session and fanout alive and reissue the recording. The bridge writes the
+# source name to capgo when ready.
 start_capture_waiter() {
   [ "$capture_target_ok" = 1 ] || return 0
   (
     child=""
     rec=""
+    fan=""
     # Terminate a recorder and bound the wait: a recorder that ignores TERM must not wedge the
     # waiter (and the bridge waiting on it) forever. An already-dead zombie is reaped at once.
     stop_child() {
@@ -372,9 +379,18 @@ start_capture_waiter() {
       fi
       wait "$p" 2>/dev/null || true
     }
+    stop_fan() {
+      if [ -n "$fan" ]; then
+        kill -9 "$fan" 2>/dev/null || true
+        wait "$fan" 2>/dev/null || true
+        fan=""
+      fi
+    }
     on_term() {
-      # A TERM to the waiter is the bridge reaping a killed session: kill the meter and the
-      # recorder immediately so the waiter cannot die first and leave either orphaned.
+      # A TERM to the waiter is the bridge reaping a killed session: kill the meter, the
+      # recorder and the fanout immediately so the waiter cannot die first and leave any
+      # orphaned.
+      stop_fan
       if [ -n "$child" ]; then
         kill -9 "$child" 2>/dev/null || true
         wait "$child" 2>/dev/null || true
@@ -385,36 +401,50 @@ start_capture_waiter() {
         wait "$rec" 2>/dev/null || true
         rec=""
       fi
-      rm -f "$cap_pid_file" "$capgo" "$capstop" "$capraw" "$caplevel" 2>/dev/null || true
+      rm -f "$cap_pid_file" "$capgo" "$capstop" "$capraw" "$capfan" "$capattach" "$caplevel" 2>/dev/null || true
       exit 0
     }
     trap 'on_term' TERM INT
-    # One private raw pipe carries pw-record's bytes to the meter, which forwards them to the
-    # listener unchanged while publishing the capture content level.
-    rm -f "$capraw" 2>/dev/null || true
+    # Any reader attached: the primary FIFO (its fanout blocking-open has paired and
+    # created capattach) or a subscriber FIFO opened read-write by a recording. Never
+    # probe the primary FIFO: an open-and-close writer would hand a blocking listener
+    # EOF before the fanout pairs. Subscriber probes are zero-byte non-blocking opens;
+    # a read-write subscriber keeps its own writer side open across the probe.
+    any_consumer() {
+      kill -0 "$fan" 2>/dev/null || return 1
+      [ -f "$capattach" ] && return 0
+      for cfile in "$capturedir"/*; do
+        [ -p "$cfile" ] || continue
+        dd if=/dev/null of="$cfile" oflag=nonblock bs=1 count=1 2>/dev/null && return 0
+      done
+      return 1
+    }
+    # One private raw pipe carries pw-record's bytes to the meter; one pipe carries the meter's
+    # copy to the shared fanout, which owns the primary and subscriber FIFOs for the session.
+    rm -f "$capraw" "$capfan" "$capattach" 2>/dev/null || true
     mkfifo "$capraw" 2>/dev/null || true
-    exec 3>"$capturefifo" || { rm -f "$capraw" "$cap_pid_file" 2>/dev/null || true; exit 0; }
+    mkfifo "$capfan" 2>/dev/null || true
+    # Start the fanout before waiting: its primary-outlet thread does the blocking open that
+    # pairs with Mishe's blocking listener open, and its O_RDWR stdin keeps it alive across
+    # source gaps. Once a primary listener pairs, capattach exists.
+    "$bin" fanout "$capturefifo" "$capturedir" "$capattach" <>"$capfan" 2>>"$caperr" &
+    fan=$!
+    # Wait for the first consumer, then ask the bridge to start capture.
+    while ! any_consumer; do
+      kill -0 "$fan" 2>/dev/null || exit 0
+      sleep 0.1 2>/dev/null || true
+    done
     : > "$capreq" 2>/dev/null || {
-      exec 3>&-
-      rm -f "$capraw" "$cap_pid_file" 2>/dev/null || true
+      stop_fan
+      rm -f "$capraw" "$capfan" "$capattach" "$cap_pid_file" 2>/dev/null || true
       exit 0
     }
-    # Reader presence without writing to the FIFO: O_WRONLY|O_NONBLOCK open succeeds while a
-    # reader is attached and returns ENXIO once the last reader has closed. count=1 reads only
-    # /dev/null (zero bytes) so dd opens the output; count=0 lets newer dd skip the open and
-    # report success with no reader attached.
-    listener_present() {
-      dd if=/dev/null of="$capturefifo" oflag=nonblock bs=1 count=1 2>/dev/null
-    }
-    # One descriptor, one session: reissue the recording while the bridge asks for a retry,
-    # a new source (capgo returns) or a pause (capstop), and the listener is still attached.
-    # A transient source id change or gap never closes fd 3, so the listener sees no EOF.
     while :; do
       rm -f "$capstop" 2>/dev/null || true
       while [ ! -f "$capgo" ]; do
-        if ! listener_present; then
-          rm -f "$capreq" "$cap_pid_file" "$capraw" 2>/dev/null || true
-          exec 3>&-
+        if ! any_consumer; then
+          stop_fan
+          rm -f "$capreq" "$cap_pid_file" "$capraw" "$capfan" "$capattach" 2>/dev/null || true
           exit 0
         fi
         sleep 0.1 2>/dev/null || true
@@ -422,8 +452,8 @@ start_capture_waiter() {
       IFS= read -r src_name < "$capgo" 2>/dev/null || src_name=""
       rm -f "$capgo" 2>/dev/null || true
       if [ -z "$src_name" ]; then
-        rm -f "$capreq" "$cap_pid_file" "$capraw" "$capstop" 2>/dev/null || true
-        exec 3>&-
+        stop_fan
+        rm -f "$capreq" "$cap_pid_file" "$capraw" "$capfan" "$capattach" "$capstop" 2>/dev/null || true
         exit 0
       fi
       # A new session starts with no level reading; the first fresh window comes from this
@@ -431,13 +461,13 @@ start_capture_waiter() {
       rm -f "$caplevel" 2>/dev/null || true
       pw-record --target="$src_name" --rate 16000 --channels 1 --format s16 - > "$capraw" 2>>"$caperr" &
       rec=$!
-      "$bin" meter "$caplevel" < "$capraw" >&3 2>>"$caperr" &
+      "$bin" meter "$caplevel" < "$capraw" > "$capfan" 2>>"$caperr" &
       child=$!
       listener_gone=0
       restart=0
       while kill -0 "$child" 2>/dev/null; do
         sleep 0.1 2>/dev/null || true
-        if ! listener_present; then
+        if ! any_consumer; then
           listener_gone=1
           break
         fi
@@ -451,10 +481,11 @@ start_capture_waiter() {
         child=""
         stop_child "$rec"
         rec=""
+        stop_fan
         rc=141
       elif [ "$restart" = 1 ]; then
-        # Keep fd 3 open: stop the current recorder and let the outer loop read the next
-        # source from capgo (or wait for one while the listener stays attached).
+        # Keep the fanout and its open FIFOs alive across a recorder restart so no consumer
+        # sees an EOF; let the outer loop read the next source from capgo.
         stop_child "$child"
         child=""
         stop_child "$rec"
@@ -469,8 +500,8 @@ start_capture_waiter() {
       fi
       printf '%s\n' "$rc" > "$capexit" 2>/dev/null || true
       if [ "$rc" = 141 ]; then
-        exec 3>&-
-        rm -f "$cap_pid_file" "$capraw" "$caplevel" "$capstop" 2>/dev/null || true
+        stop_fan
+        rm -f "$cap_pid_file" "$capraw" "$capfan" "$capattach" "$caplevel" "$capstop" 2>/dev/null || true
         exit 0
       fi
     done

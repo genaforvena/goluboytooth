@@ -20,6 +20,14 @@ const Fixture = struct {
     after_stream: []const u8,
     after_pw_live: []const u8,
     probe: []const u8,
+    shared_primary: []const u8,
+    shared_sub1: []const u8,
+    shared_sub2: []const u8,
+    shared_flags: []const u8,
+    shared_after_profile: []const u8,
+    shared_after_stream: []const u8,
+    shared_ca: []const u8,
+    shared_probes: []const u8,
     code: u8,
 };
 
@@ -203,6 +211,9 @@ const fake_netaudio =
     \\  fi
     \\  exec cat
     \\fi
+    \\if [ "$1" = "fanout" ]; then
+    \\  exec "$FAKE_REAL_NETAUDIO" "$@"
+    \\fi
     \\while :; do
     \\  printf 'x' || exit 0
     \\  /bin/sleep 0.05
@@ -336,8 +347,35 @@ const Options = struct {
     meter_time: ?[]const u8 = null,
     meter_stale: bool = false,
     capture_profile: ?[]const u8 = null,
+    shared_consumers: bool = false,
     args: []const []const u8 = &.{},
 };
+
+var real_netaudio_built = false;
+fn realNetaudio(arena: std.mem.Allocator) ![]const u8 {
+    const io = std.testing.io;
+    const path = ".zig-cache/tmp/gbt-test-netaudio-linux";
+    if (!real_netaudio_built) {
+        std.Io.Dir.cwd().createDirPath(io, ".zig-cache/tmp") catch {};
+        const zig = if (std.process.Environ.getPosix(std.testing.environ, "GBT_ZIG")) |z| z else "zig";
+        const emit = try std.fmt.allocPrint(arena, "-femit-bin={s}", .{path});
+        const result = try std.process.run(arena, io, .{
+            .argv = &.{
+                zig,           "build-exe",                          "src/netaudio.zig", "-O", "ReleaseSafe",
+                "--cache-dir", ".zig-cache/gbt-test-netaudio-cache", emit,
+            },
+            .stdout_limit = .limited(1 << 20),
+            .stderr_limit = .limited(1 << 20),
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(120), .clock = .awake } },
+        });
+        if (!result.term.success()) {
+            std.debug.print("netaudio build failed: {s}\n", .{result.stderr});
+            return error.NetaudioBuildFailed;
+        }
+        real_netaudio_built = true;
+    }
+    return path;
+}
 
 fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     const io = std.testing.io;
@@ -371,6 +409,8 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     const volume_state = try std.fmt.allocPrint(arena, "{s}/sink-volume", .{root});
     const restart_count = try std.fmt.allocPrint(arena, "{s}/restart-count", .{root});
     const capture_fifo = try std.fmt.allocPrint(arena, "{s}/capture.fifo", .{root});
+    const capture_dir = try std.fmt.allocPrint(arena, "{s}/capture.d", .{root});
+    const fan_chunk = try std.fmt.allocPrint(arena, "{s}/fan-chunk", .{root});
     const listener_out = try std.fmt.allocPrint(arena, "{s}/listener", .{root});
     const profile_file = try std.fmt.allocPrint(arena, "{s}/profile", .{root});
     if (opts.volume_text) |text| {
@@ -394,6 +434,9 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("GBT_VOLUME_FILE", volume_file);
     try env.put("FAKE_VOLUME_FILE", volume_file);
     try env.put("GBT_CAPTURE_FIFO", capture_fifo);
+    try env.put("GBT_CAPTURE_DIR", capture_dir);
+    try env.put("FAKE_FAN_CHUNK", fan_chunk);
+    try env.put("FAKE_REAL_NETAUDIO", try realNetaudio(arena));
     if (opts.capture_profile) |p| try env.put("GBT_CAPTURE_PROFILE", p);
     try env.put("FAKE_LISTENER_OUT", listener_out);
     try env.put("FAKE_PROFILE_FILE", profile_file);
@@ -431,6 +474,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         try env.put("FAKE_RESTART_VOLUME", text);
         try env.put("FAKE_RESTART_COUNT", restart_count);
     }
+    try env.put("TMPDIR", root);
     try env.put("FAKE_VOLUME", volume_state);
     try env.put("GBT_PORT", "47990");
     try env.put("FAKE_STATE", state);
@@ -444,7 +488,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
     // second); keep the playback pipeline alive until the test stops the bridge so a
     // fake sleep 2 never ends the bridge mid-observation.
-    try env.put("FAKE_PLAY_SLEEP", if (opts.play_ignore_term) "30" else if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.play_ignore_term) "30" else if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle or opts.shared_consumers) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
     try env.put("FAKE_PLAY_IGNORE_TERM", if (opts.play_ignore_term) "1" else "0");
     if (opts.vanish_at_tick) |t| try env.put("FAKE_VANISH_TICK", try std.fmt.allocPrint(arena, "{d}", .{t}));
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
@@ -602,6 +646,48 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(10), .clock = .awake } },
         })
+    else if (opts.shared_consumers)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh",
+                "-c",
+                \\/bin/sh packaging/gbt-audio.sh & p=$!
+                \\d="$GBT_CAPTURE_DIR"; o="${GBT_STREAM_STATUS}.shared"
+                \\mkdir -p "$d"
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; exec cat "$GBT_CAPTURE_FIFO" > "$o.primary" ) & r=$!
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; mkfifo "$d/sub1.fifo" 2>/dev/null; exec 3<>"$d/sub1.fifo"; exec cat <&3 > "$o.sub1" ) & s1=$!
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done; mkfifo "$d/sub2.fifo" 2>/dev/null; exec 3<>"$d/sub2.fifo"; exec cat <&3 > "$o.sub2" ) & s2=$!
+                \\/bin/sleep 0.5
+                \\{ printf 'p:'; dd if=/dev/null of="$GBT_CAPTURE_FIFO" oflag=nonblock bs=1 count=1 2>&1; echo " rc=$?"; printf 's1:'; dd if=/dev/null of="$d/sub1.fifo" oflag=nonblock bs=1 count=1 2>&1; echo " rc=$?"; printf 's2:'; dd if=/dev/null of="$d/sub2.fifo" oflag=nonblock bs=1 count=1 2>&1; echo " rc=$?"; ls -l "$d"; } > "$o.probes" 2>&1
+                \\i=0
+                \\while { ! grep -q ROOMSPEECH "$o.primary" 2>/dev/null || ! grep -q ROOMSPEECH "$o.sub1" 2>/dev/null || ! grep -q ROOMSPEECH "$o.sub2" 2>/dev/null; } && [ "$i" -lt 200 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
+                \\printf 'all=%s\n' "$([ "$i" -lt 200 ] && echo yes || echo no)" > "$o.flags"
+                \\kill "$r" 2>/dev/null; wait "$r" 2>/dev/null
+                \\b1=$(wc -c < "$o.sub1" 2>/dev/null || echo 0); b2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
+                \\/bin/sleep 0.4
+                \\a1=$(wc -c < "$o.sub1" 2>/dev/null || echo 0); a2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
+                \\printf 'primary_closed=%s\n' "$([ "$a1" -gt "$b1" ] && [ "$a2" -gt "$b2" ] && grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" && echo yes || echo no)" >> "$o.flags"
+                \\kill -9 "$s1" 2>/dev/null; wait "$s1" 2>/dev/null
+                \\b2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
+                \\/bin/sleep 0.4
+                \\a2=$(wc -c < "$o.sub2" 2>/dev/null || echo 0)
+                \\printf 'one_killed=%s\n' "$([ "$a2" -gt "$b2" ] && grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" && echo yes || echo no)" >> "$o.flags"
+                \\kill "$s2" 2>/dev/null; wait "$s2" 2>/dev/null
+                \\i=0
+                \\while { [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != "a2dp-sink" ] || ! grep -q '"capture_flowing":false' "$GBT_STREAM_STATUS" 2>/dev/null; } && [ "$i" -lt 100 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
+                \\cat "$FAKE_PROFILE_FILE" 2>/dev/null > "$o.after_profile"
+                \\cat "$GBT_STREAM_STATUS" 2>/dev/null > "$o.after_stream"
+                \\cat "$TMPDIR"/gbt-capture-err.* 2>/dev/null > "$o.ca"
+                \\kill -TERM "$p" 2>/dev/null; wait "$p"; rc=$?
+                \\exit $rc
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(25), .clock = .awake } },
+        })
     else if (opts.listener_cycle)
         try std.process.run(arena, io, .{
             .argv = &.{
@@ -671,6 +757,14 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .after_stream = tmp.dir.readFileAlloc(io, "stream-status.after-stream", arena, .limited(1 << 20)) catch "",
         .after_pw_live = tmp.dir.readFileAlloc(io, "stream-status.after-pw-live", arena, .limited(1 << 20)) catch "",
         .probe = tmp.dir.readFileAlloc(io, "probe", arena, .limited(1 << 20)) catch "",
+        .shared_primary = tmp.dir.readFileAlloc(io, "stream-status.shared.primary", arena, .limited(1 << 20)) catch "",
+        .shared_sub1 = tmp.dir.readFileAlloc(io, "stream-status.shared.sub1", arena, .limited(1 << 20)) catch "",
+        .shared_sub2 = tmp.dir.readFileAlloc(io, "stream-status.shared.sub2", arena, .limited(1 << 20)) catch "",
+        .shared_flags = tmp.dir.readFileAlloc(io, "stream-status.shared.flags", arena, .limited(1 << 20)) catch "",
+        .shared_after_profile = tmp.dir.readFileAlloc(io, "stream-status.shared.after_profile", arena, .limited(1 << 20)) catch "",
+        .shared_after_stream = tmp.dir.readFileAlloc(io, "stream-status.shared.after_stream", arena, .limited(1 << 20)) catch "",
+        .shared_ca = tmp.dir.readFileAlloc(io, "stream-status.shared.ca", arena, .limited(1 << 20)) catch "",
+        .shared_probes = tmp.dir.readFileAlloc(io, "stream-status.shared.probes", arena, .limited(1 << 20)) catch "",
         .code = code,
     };
 }
@@ -1582,6 +1676,36 @@ test "capture retries a failed blind profile re-select after unreadable reset" {
     try std.testing.expect(st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
+}
+
+test "one capture serves the listener and recordings; closing or killing one keeps the others" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const f = try runBridge(arena, .{
+        .shared_consumers = true,
+        .link_word = "connected\n",
+    });
+    if (std.mem.find(u8, f.shared_flags, "all=yes") == null) {
+        std.debug.print(
+            "\nshared debug: flags={s}\nprimary={s}\nsub1={s}\nsub2={s}\nout:\n{s}\nlog:\n{s}\nstream:\n{s}\nca:\n{s}\nprobes:\n{s}\n",
+            .{ f.shared_flags, f.shared_primary, f.shared_sub1, f.shared_sub2, f.out, f.log, f.shared_after_stream, f.shared_ca, f.shared_probes },
+        );
+    }
+    try std.testing.expect(std.mem.find(u8, f.shared_flags, "all=yes") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_flags, "primary_closed=yes") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_flags, "one_killed=yes") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_primary, "ROOMSPEECH") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_sub1, "ROOMSPEECH") != null);
+    try std.testing.expect(std.mem.find(u8, f.shared_sub2, "ROOMSPEECH") != null);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.shared_after_profile);
+    const st = try parseStream(arena, f.shared_after_stream);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
+    try std.testing.expect(std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") >= 1);
+    try std.testing.expect(std.mem.find(u8, f.out, "capture listener disconnected; restoring playback profile") != null);
 }
 
 test "capture re-selects profile on a second unreadable reset in one session" {
