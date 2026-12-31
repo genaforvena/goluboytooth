@@ -179,8 +179,8 @@ has the hub install, the client commands (including Windows) and the hardware ch
   recorded. On the Mac, `packaging/gbt rec mac` runs the clang-built `packaging/mac-recorder.c`
   and pipes its raw stream over SSH (`GBT_HUB`, remote FIFO `GBT_MAC_FIFO`) into the hub's `mac`
   pipe endpoint; SSH, hub-reader, recorder or launcher death stops the mic and connection. Ctrl-C
-  sends SIGTERM only, so a recorder or `ssh` that ignores SIGTERM keeps the launcher waiting
-  (row 8.3 is back to `todo`).
+  sends SIGTERM and then SIGKILL after a 1-second grace, so a recorder or `ssh` that ignores
+  SIGTERM cannot keep the launcher waiting.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect

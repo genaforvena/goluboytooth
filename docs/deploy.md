@@ -332,8 +332,8 @@ asking. The hub's `gbt rec mac` reads the same pipe endpoint and writes `mac.wav
 is crash-only: Ctrl-C stops the launcher and recorder; if SSH, the hub reader or the recorder
 dies, the closed pipe makes the other end stop by itself; if the Mac launcher is killed even with
 `kill -9`, the recorder sees its parent gone and releases the mic. The launcher stops `ssh` and the
-recorder with SIGTERM only, with no SIGKILL fallback: if either ignores SIGTERM, Ctrl-C (or
-SIGTERM to the launcher) waits until it exits by itself (row 8.3 is back to `todo` for this).
+recorder with SIGTERM, waits up to 1 second, then sends SIGKILL and reaps, so a child that ignores
+SIGTERM cannot keep Ctrl-C (or SIGTERM to the launcher) waiting.
 The launcher exits 0 on Ctrl-C, 1 when the stream or recorder failed, on an unknown endpoint
 (named on stderr), or when `GBT_HUB` or the recorder is missing (named on stderr), and 3 on bad
 arguments.

@@ -686,3 +686,124 @@ test "gbt rec mac exits cleanly on Ctrl-C while waiting for a hub reader" {
     const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
     try std.testing.expectEqualStrings("", mac_err);
 }
+
+const stubborn_ssh =
+    \\#!/bin/sh
+    \\printf '%s\n' "$$" > "$FAKE_SSH_PID"
+    \\trap '' INT TERM HUP
+    \\for last do :; done
+    \\exec sh -c "$last"
+;
+const stubborn_recorder =
+    \\#!/bin/sh
+    \\printf '%s\n' "$$" > "$FAKE_REC_PID"
+    \\trap '' INT TERM HUP
+    \\while :; do
+    \\  cat "$FAKE_PCM" || exit 0
+    \\  sleep 0.02 || exit 0
+    \\done
+;
+const stubborn_wait_ssh =
+    \\#!/bin/sh
+    \\printf '%s\n' "$$" > "$FAKE_SSH_PID"
+    \\trap '' INT TERM HUP
+    \\sleep 30
+;
+
+test "gbt rec mac kills a recorder and ssh that ignore TERM" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/ssh", .data = stubborn_ssh });
+    try tmp.dir.writeFile(io, .{ .sub_path = "fakerec", .data = stubborn_recorder });
+    const chmod = try runShell(arena, h.root, "chmod +x bin/ssh fakerec", &h.env);
+    if (chmod.code != 0) return error.ChmodFailed;
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\"{s}" rec mac > hub.out 2> hub.err &
+        \\hpid=$!
+        \\sleep 0.2
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ "$(wc -c < mac.wav 2>/dev/null || echo 0)" -lt 8192 ] && [ "$i" -lt 200 ]; do
+        \\  sleep 0.05; i=$((i+1))
+        \\done
+        \\t0=$(date +%s)
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\t1=$(date +%s)
+        \\elapsed=$((t1-t0))
+        \\for p in "$(cat ssh.pid 2>/dev/null)" "$(cat rec.pid 2>/dev/null)"; do
+        \\  if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then
+        \\    printf 'alive=%s\n' "$p" >> alive
+        \\  fi
+        \\done
+        \\kill -INT "$hpid"
+        \\wait "$hpid"; hrc=$?
+        \\printf 'mrc=%s hrc=%s elapsed=%s\n' "$mrc" "$hrc" "$elapsed" > result
+        \\exit 0
+    , .{ h.exe, h.mac_gbt });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "hrc=0") != null);
+    const elapsed_txt = std.mem.sliceTo(result[std.mem.indexOf(u8, result, "elapsed=").? + "elapsed=".len ..], ' ');
+    const elapsed = try std.fmt.parseInt(u32, std.mem.trim(u8, elapsed_txt, " \n"), 10);
+    try std.testing.expect(elapsed <= 5);
+    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "alive", .{}));
+
+    const wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 22));
+    try checkWav(wav, 0);
+}
+
+test "gbt rec mac exits when ssh ignores TERM while waiting for a hub reader" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/ssh", .data = stubborn_wait_ssh });
+    const chmod = try runShell(arena, h.root, "chmod +x bin/ssh", &h.env);
+    if (chmod.code != 0) return error.ChmodFailed;
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\env --default-signal=INT "{s}" rec mac > mac.out 2> mac.err &
+        \\mpid=$!
+        \\i=0
+        \\while [ ! -f ssh.pid ] && [ "$i" -lt 100 ]; do
+        \\  sleep 0.02; i=$((i+1))
+        \\done
+        \\t0=$(date +%s)
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; mrc=$?
+        \\t1=$(date +%s)
+        \\elapsed=$((t1-t0))
+        \\spid=$(cat ssh.pid 2>/dev/null)
+        \\if [ -n "$spid" ] && kill -0 "$spid" 2>/dev/null; then ssh_alive=yes; else ssh_alive=no; fi
+        \\printf 'mrc=%s elapsed=%s ssh_alive=%s\n' "$mrc" "$elapsed" "$ssh_alive" > result
+        \\exit 0
+    , .{h.mac_gbt});
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "mrc=0") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "ssh_alive=no") != null);
+    const elapsed_txt = std.mem.sliceTo(result[std.mem.indexOf(u8, result, "elapsed=").? + "elapsed=".len ..], ' ');
+    const elapsed = try std.fmt.parseInt(u32, std.mem.trim(u8, elapsed_txt, " \n"), 10);
+    try std.testing.expect(elapsed <= 5);
+    const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", mac_err);
+}

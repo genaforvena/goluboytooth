@@ -71,14 +71,28 @@ exec cat >&3'
     fi
     rpid=
     spid=
+    # Ask a child to stop, then SIGKILL it if it ignores TERM for a second.
+    terminate() {
+        pid=$1
+        [ -n "$pid" ] || return 0
+        kill "$pid" 2>/dev/null
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
+            sleep 0.1 2>/dev/null
+            i=$((i+1))
+        done
+        if kill -0 "$pid" 2>/dev/null; then
+            kill -9 "$pid" 2>/dev/null
+        fi
+    }
     stop() {
         trap - INT TERM HUP
+        terminate "$spid"
         if [ -n "$spid" ]; then
-            kill "$spid" 2>/dev/null
             wait "$spid" 2>/dev/null
         fi
+        terminate "$rpid"
         if [ -n "$rpid" ]; then
-            kill "$rpid" 2>/dev/null
             wait "$rpid" 2>/dev/null
         fi
         exec 9>&- 2>/dev/null
@@ -93,7 +107,7 @@ exec cat >&3'
     ( exec 9>&-; exec ssh -T "$hub" "$remote_cmd" < "$audio" > "$ready" ) &
     spid=$!
     if ! IFS= read -r line < "$ready" || [ "${line:-}" != ready ]; then
-        kill "$spid" 2>/dev/null
+        terminate "$spid"
         wait "$spid" 2>/dev/null
         exec 9>&-
         trap - INT TERM HUP
@@ -105,7 +119,7 @@ exec cat >&3'
     exec 9>&-
     wait "$spid"
     src=$?
-    kill "$rpid" 2>/dev/null
+    terminate "$rpid"
     wait "$rpid"
     rrc=$?
     trap - INT TERM HUP
