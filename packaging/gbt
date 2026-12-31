@@ -233,10 +233,22 @@ exec 4<&0
 pid=$!
 ( while read -r _line <&4; do :; done; kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
 watcher=$!
+( i=0
+  while [ "$i" -lt 100 ]; do
+    if [ -f bose.wav ] && [ "$(wc -c < bose.wav 2>/dev/null || echo 0)" -gt 44 ]; then
+      printf "flowing bose\n"
+      break
+    fi
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.05
+    i=$((i+1))
+  done ) &
+flow=$!
 wait "$pid"
 rc=$?
-kill "$watcher" 2>/dev/null
+kill "$watcher" "$flow" 2>/dev/null
 wait "$watcher" 2>/dev/null
+wait "$flow" 2>/dev/null
 exit "$rc"'
     if [ "$failed" = 0 ] && [ "$stopping" = 0 ]; then
         remote_args=
@@ -282,6 +294,23 @@ exit "$rc"'
         if [ "$stopping" -eq 0 ] && ! grep -q '^ready$' "$writer_out" 2>/dev/null; then
             failed=1
         fi
+    fi
+    # The Mac recorder must start when the Bose capture is already flowing, not merely when
+    # the hub opened the subscriber FIFO: the bridge first switches the card to HFP and
+    # starts pw-record.  Wait for the remote side to report bose.wav data (bounded; an
+    # absent or silent Bose still lets the Mac record and be reported by the hub at stop).
+    if [ "$failed" = 0 ] && [ "$stopping" = 0 ] && [ "$has_mac" = 1 ]; then
+        _i=0
+        while [ "$_i" -lt 100 ] && [ "$stopping" -eq 0 ]; do
+            if grep -q '^flowing bose$' "$remote_out" 2>/dev/null; then
+                break
+            fi
+            if ! kill -0 "$rssh" 2>/dev/null || ! kill -0 "$wssh" 2>/dev/null; then
+                break
+            fi
+            sleep 0.05
+            _i=$((_i+1))
+        done
     fi
     if [ "$failed" = 0 ] && [ "$stopping" = 0 ] && [ "$has_mac" = 1 ]; then
         ( trap '' INT; exec "$recorder" > "$audio" 9>&- ) &

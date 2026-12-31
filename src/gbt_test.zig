@@ -387,7 +387,10 @@ test "gbt rec mac sends the Mac mic over fake SSH into the hub mac endpoint and 
         \\wait "$mpid"; mrc=$?
         \\sleep 0.2
         \\rpid=$(cat rec.pid 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\closed=$(cat rec.closed 2>/dev/null || echo NO)
         \\kill -INT "$hpid"
         \\wait "$hpid"; hrc=$?
@@ -440,7 +443,10 @@ test "gbt rec mac stops the recorder when the SSH connection dies" {
         \\wait "$mpid"; mrc=$?
         \\sleep 0.2
         \\rpid=$(cat rec.pid 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\closed=$(cat rec.closed 2>/dev/null || echo NO)
         \\if kill -0 "$hpid" 2>/dev/null; then hub_alive=yes; else hub_alive=no; fi
         \\kill -INT "$hpid"
@@ -491,7 +497,10 @@ test "gbt rec mac stops the recorder when the hub reader dies" {
         \\wait "$mpid"; mrc=$?
         \\sleep 0.2
         \\rpid=$(cat rec.pid 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\closed=$(cat rec.closed 2>/dev/null || echo NO)
         \\printf 'mrc=%s hrc=%s rec_alive=%s closed=%s\n' "$mrc" "$hrc" "$rec_alive" "$closed" > result
         \\exit 0
@@ -584,7 +593,10 @@ test "gbt rec mac stops the recorder when the Mac client is killed" {
         \\done
         \\sleep 0.2
         \\rpid=$(cat rec.pid 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\closed=$(cat rec.closed 2>/dev/null || echo NO)
         \\if kill -0 "$hpid" 2>/dev/null; then hub_alive=yes; else hub_alive=no; fi
         \\kill -INT "$hpid"
@@ -634,7 +646,10 @@ test "gbt rec mac waits for a hub reader before opening the mic" {
         \\wait "$mpid"; mrc=$?
         \\sleep 0.2
         \\rpid=$(cat rec.pid 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\closed=$(cat rec.closed 2>/dev/null || echo NO)
         \\kill -INT "$hpid"
         \\wait "$hpid"; hrc=$?
@@ -830,7 +845,7 @@ test "gbt rec bose mac leaves both files in the Mac folder starting within 0.5 s
     const script = try std.fmt.allocPrint(arena,
         \\set +e
         \\mkfifo bose.in || exit 90
-        \\( while :; do cat "$FAKE_PCM"; sleep 0.02; done ) > bose.in &
+        \\( sleep 0.8; while :; do cat "$FAKE_PCM"; sleep 0.02; done ) > bose.in &
         \\bpid=$!
         \\cd local || exit 91
         \\env --default-signal=INT "{s}" rec bose mac > out 2> err &
@@ -860,7 +875,10 @@ test "gbt rec bose mac leaves both files in the Mac folder starting within 0.5 s
         \\wait "$bpid" 2>/dev/null
         \\sleep 0.2
         \\rpid=$(cat "{s}/rec.pid" 2>/dev/null)
-        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then
+        \\  st=; [ -r "/proc/$rpid/stat" ] && read -r _ _ st _ < "/proc/$rpid/stat" 2>/dev/null
+        \\  if [ "$st" = Z ]; then rec_alive=no; else rec_alive=yes; fi
+        \\else rec_alive=no; fi
         \\leftover=$(ls -d "{s}"/gbt.* 2>/dev/null | wc -l | tr -d ' ')
         \\printf 'rc=%s bstart=%s mstart=%s rec_alive=%s leftover=%s\n' \
         \\  "$rc" "${{bstart:-none}}" "${{mstart:-none}}" "$rec_alive" "$leftover" > "{s}/result"

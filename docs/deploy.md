@@ -335,7 +335,9 @@ GBT_HUB=user@hub GBT_MAC_FIFO=/home/USER/.config/goluboytooth/capture.d/mac.fifo
 ```
 
 The launcher records both mics on the hub in a temporary directory, streams the Mac mic over
-`ssh -T` into the hub `mac` pipe once the hub reader attaches, and stops on Ctrl-C. It then copies
+`ssh -T` into the hub `mac` pipe once the hub reader attaches, and starts the Mac recorder only
+after the hub reports that `bose.wav` has samples (a bounded wait, so an absent or silent Bose
+still lets the Mac record and is named by the hub at stop), and stops on Ctrl-C. It then copies
 `bose.wav` and `mac.wav` into the Mac's current folder and removes the hub temporary directory;
 both files start within 0.5 s of each other. `gbt rec bose` without `mac` records just the Bose
 mic this way. `gbt rec mac` alone streams only the Mac mic as before.

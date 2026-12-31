@@ -183,8 +183,9 @@ has the hub install, the client commands (including Windows) and the hardware ch
   pipe endpoint; SSH, hub-reader, recorder or launcher death stops the mic and connection. Ctrl-C
   sends SIGTERM and then SIGKILL after a 1-second grace, so a recorder or `ssh` that ignores
   SIGTERM cannot keep the launcher waiting. `gbt rec bose mac` on the Mac records both mics:
-  the hub writes `bose.wav` and `mac.wav` together, and on Ctrl-C the launcher copies both files
-  into the Mac's current folder; the two recordings start within 0.5 s of each other.
+  the hub writes `bose.wav` and `mac.wav` together, waits for Bose samples to flow (bounded)
+  before starting the Mac recorder, and on Ctrl-C the launcher copies both files into the Mac's
+  current folder; the two recordings start within 0.5 s of each other.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect
