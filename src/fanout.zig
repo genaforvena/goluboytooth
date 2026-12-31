@@ -144,14 +144,21 @@ fn scanOutlets(io: Io, outlets: []Outlet, dir_path: []const u8) void {
     while (it.next(io) catch null) |entry| {
         if (entry.kind != .named_pipe) continue;
         if (findOutlet(outlets, entry.name)) |o| {
-            o.seen = true;
             if (o.fd < 0) {
                 // A dropped outlet may be re-attached under the same FIFO name by a
                 // new recorder. openSubscriber fails with ENXIO while no reader is
                 // present, so retrying it per scan only succeeds on a fresh reader.
                 const fd = openSubscriber(dir.handle, entry.name);
-                if (fd >= 0) o.fd = fd;
+                if (fd < 0) {
+                    // The FIFO file outlives its reader; free the slot so stale
+                    // names cannot exhaust the table. A fresh reader takes a free
+                    // slot on a later scan.
+                    o.* = .{};
+                    continue;
+                }
+                o.fd = fd;
             }
+            o.seen = true;
             continue;
         }
         const fd = openSubscriber(dir.handle, entry.name);

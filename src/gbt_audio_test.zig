@@ -28,6 +28,7 @@ const Fixture = struct {
     shared_after_stream: []const u8,
     shared_ca: []const u8,
     shared_probes: []const u8,
+    stale_flags: []const u8,
     code: u8,
 };
 
@@ -348,6 +349,7 @@ const Options = struct {
     meter_stale: bool = false,
     capture_profile: ?[]const u8 = null,
     shared_consumers: bool = false,
+    stale_subscribers: bool = false,
     args: []const []const u8 = &.{},
 };
 
@@ -488,7 +490,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     // Mid-close tests wait for a listener-close teardown (recorder stop can take a full
     // second); keep the playback pipeline alive until the test stops the bridge so a
     // fake sleep 2 never ends the bridge mid-observation.
-    try env.put("FAKE_PLAY_SLEEP", if (opts.play_ignore_term) "30" else if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle or opts.shared_consumers) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
+    try env.put("FAKE_PLAY_SLEEP", if (opts.play_ignore_term) "30" else if (opts.profile_switch) "2" else if (opts.mid_close or opts.listener_reattach or opts.listener_cycle or opts.shared_consumers or opts.stale_subscribers) "30" else if (opts.listener or opts.crash_restart) "5" else "1");
     try env.put("FAKE_PLAY_IGNORE_TERM", if (opts.play_ignore_term) "1" else "0");
     if (opts.vanish_at_tick) |t| try env.put("FAKE_VANISH_TICK", try std.fmt.allocPrint(arena, "{d}", .{t}));
     try env.put("GBT_VERIFY_INTERVAL", opts.verify_interval);
@@ -698,6 +700,43 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(25), .clock = .awake } },
         })
+    else if (opts.stale_subscribers)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh",
+                "-c",
+                \\/bin/sh packaging/gbt-audio.sh & p=$!
+                \\d="$GBT_CAPTURE_DIR"; o="${GBT_STREAM_STATUS}.stale"
+                \\mkdir -p "$d"
+                \\mkfifo "$d/keep.fifo" 2>/dev/null
+                \\( exec 3<>"$d/keep.fifo"; exec cat <&3 > "$o.keep" ) & keep=$!
+                \\i=0
+                \\while ! grep -q '"capture_flowing":true' "$GBT_STREAM_STATUS" 2>/dev/null && [ "$i" -lt 100 ]; do
+                \\  /bin/sleep 0.05; i=$((i+1))
+                \\done
+                \\n=1; got=0
+                \\while [ "$n" -le 34 ]; do
+                \\  f="$d/sub$n.fifo"; mkfifo "$f" 2>/dev/null
+                \\  ( exec 3<>"$f"; exec cat <&3 > "$o.sub$n" ) & s=$!
+                \\  j=0
+                \\  while [ ! -s "$o.sub$n" ] && [ "$j" -lt 40 ]; do /bin/sleep 0.05; j=$((j+1)); done
+                \\  [ -s "$o.sub$n" ] && got=$((got + 1))
+                \\  kill -9 "$s" 2>/dev/null; wait "$s" 2>/dev/null
+                \\  n=$((n + 1))
+                \\done
+                \\f="$d/sub35.fifo"; mkfifo "$f" 2>/dev/null
+                \\( exec 3<>"$f"; exec cat <&3 > "$o.final" ) & sf=$!
+                \\j=0
+                \\while [ ! -s "$o.final" ] && [ "$j" -lt 40 ]; do /bin/sleep 0.05; j=$((j+1)); done
+                \\printf 'got=%s\nfresh=%s\n' "$got" "$([ -s "$o.final" ] && echo yes || echo no)" > "$o.flags"
+                \\kill "$sf" 2>/dev/null; wait "$sf" 2>/dev/null
+                \\kill "$keep" 2>/dev/null; wait "$keep" 2>/dev/null
+                \\kill -TERM "$p" 2>/dev/null; wait "$p"
+                \\exit $?
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(25), .clock = .awake } },
+        })
     else if (opts.listener_cycle)
         try std.process.run(arena, io, .{
             .argv = &.{
@@ -775,6 +814,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
         .shared_after_stream = tmp.dir.readFileAlloc(io, "stream-status.shared.after_stream", arena, .limited(1 << 20)) catch "",
         .shared_ca = tmp.dir.readFileAlloc(io, "stream-status.shared.ca", arena, .limited(1 << 20)) catch "",
         .shared_probes = tmp.dir.readFileAlloc(io, "stream-status.shared.probes", arena, .limited(1 << 20)) catch "",
+        .stale_flags = tmp.dir.readFileAlloc(io, "stream-status.stale.flags", arena, .limited(1 << 20)) catch "",
         .code = code,
     };
 }
@@ -1735,6 +1775,27 @@ test "one capture serves the listener and recordings; closing or killing one kee
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit-cvsd"));
     try std.testing.expect(std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink") >= 1);
     try std.testing.expect(std.mem.find(u8, f.out, "capture listener disconnected; restoring playback profile") != null);
+}
+
+test "stale killed subscriber FIFOs do not exhaust the fanout outlet table" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // Each killed subscriber leaves its FIFO file behind. More stale names than
+    // outlet slots must not starve a fresh subscriber.
+    const f = try runBridge(arena, .{
+        .stale_subscribers = true,
+        .link_word = "connected\n",
+    });
+    if (std.mem.find(u8, f.stale_flags, "got=34") == null or std.mem.find(u8, f.stale_flags, "fresh=yes") == null) {
+        std.debug.print(
+            "\nstale debug: flags={s}\nout:\n{s}\nlog:\n{s}\nstream:\n{s}\nca:\n{s}\n",
+            .{ f.stale_flags, f.out, f.log, f.stream, f.shared_ca },
+        );
+    }
+    try std.testing.expect(std.mem.find(u8, f.stale_flags, "got=34") != null);
+    try std.testing.expect(std.mem.find(u8, f.stale_flags, "fresh=yes") != null);
 }
 
 test "capture re-selects profile on a second unreadable reset in one session" {
