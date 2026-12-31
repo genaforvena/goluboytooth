@@ -38,7 +38,7 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 | 8.1 | One Bose capture serves several consumers at once: the capture FIFO works unchanged for Mishe's listener while a recording reads the same mic; one consumer closing or being killed does not disturb the others; the last one closing restores `a2dp-sink` (fake harness) | verified |
 | 8.2 | On the hub, `gbt rec NAME...` writes `NAME.wav` for each named endpoint until Ctrl-C; files are playable even after `kill -9`; an unknown, absent or silent endpoint is named and exits non-zero while the others record (fake harness) | verified |
 | 8.3 | The Mac mic is an endpoint: a recorder for macOS 10.13 sends it to the hub over SSH and stops by itself when the connection or either end dies, never leaving the mic open (tests with a fake SSH and recorder; building it on the Mac and hearing real audio is row 8.5) | verified |
-| 8.4 | From the Mac, `gbt rec bose mac` leaves both files in the current folder, starting within 0.5 s of each other; one documented command installs the launcher and recorder on the Mac | todo |
+| 8.4 | From the Mac, `gbt rec bose mac` leaves both files in the current folder, starting within 0.5 s of each other; one documented command installs the launcher and recorder on the Mac | landed |
 | 8.5 | Owner on the Mac: install, record both mics, play both files back | owner |
 
 ## Which test replays which row
@@ -70,4 +70,5 @@ This table is for a reader who has only README and docs/, so it names tests, not
 | 8.1 | `one capture serves the listener and recordings; closing or killing one keeps the others`; `capture listener closing without any flow restores playback`; `stale killed subscriber FIFOs do not exhaust the fanout outlet table` |
 | 8.2 | `gbt rec records named endpoints until Ctrl-C and names unknown, absent and silent ones`; `gbt rec WAVs stay playable after kill -9`; `gbt rec idles after a pipe writer closes and still exits 0 on Ctrl-C` |
 | 8.3 | `gbt rec mac sends the Mac mic over fake SSH into the hub mac endpoint and stops on Ctrl-C`; `gbt rec mac stops the recorder when the SSH connection dies`; `gbt rec mac stops the recorder when the hub reader dies`; `gbt rec mac ends the hub stream when the recorder dies`; `gbt rec mac stops the recorder when the Mac client is killed`; `gbt rec mac waits for a hub reader before opening the mic`; `gbt rec mac exits cleanly on Ctrl-C while waiting for a hub reader`; `gbt rec mac kills a recorder and ssh that ignore TERM`; `gbt rec mac exits when ssh ignores TERM while waiting for a hub reader` |
+| 8.4 | `gbt rec bose mac leaves both files in the Mac folder starting within 0.5 s`; `install-mac installs the gbt launcher and builds mac-recorder with clang` |
 

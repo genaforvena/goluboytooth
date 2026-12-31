@@ -37,6 +37,21 @@ shquote() {
     printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+# Ask a child to stop, then SIGKILL it if it ignores TERM for a second.
+terminate() {
+    _tpid=$1
+    [ -n "$_tpid" ] || return 0
+    kill "$_tpid" 2>/dev/null
+    _ti=0
+    while kill -0 "$_tpid" 2>/dev/null && [ "$_ti" -lt 10 ]; do
+        sleep 0.1 2>/dev/null
+        _ti=$((_ti+1))
+    done
+    if kill -0 "$_tpid" 2>/dev/null; then
+        kill -9 "$_tpid" 2>/dev/null
+    fi
+}
+
 send_mac() {
     hub=${GBT_HUB:-}
     if [ -z "$hub" ]; then
@@ -71,20 +86,6 @@ exec cat >&3'
     fi
     rpid=
     spid=
-    # Ask a child to stop, then SIGKILL it if it ignores TERM for a second.
-    terminate() {
-        pid=$1
-        [ -n "$pid" ] || return 0
-        kill "$pid" 2>/dev/null
-        i=0
-        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 10 ]; do
-            sleep 0.1 2>/dev/null
-            i=$((i+1))
-        done
-        if kill -0 "$pid" 2>/dev/null; then
-            kill -9 "$pid" 2>/dev/null
-        fi
-    }
     stop() {
         trap - INT TERM HUP
         terminate "$spid"
@@ -130,14 +131,288 @@ exec cat >&3'
     exit 1
 }
 
+# Record a group that includes `bose` (and optionally `mac`) from the Mac: the hub records
+# the named endpoints in a temporary directory, the Mac streams its mic when `mac` is asked
+# for, and on stop the hub's WAV files are copied into the Mac's current directory.
+send_group() {
+    hub=${GBT_HUB:-}
+    if [ -z "$hub" ]; then
+        printf 'gbt rec: mac: GBT_HUB is not set\n' >&2
+        exit 1
+    fi
+    has_mac=0
+    for _n in "$@"; do
+        [ "$_n" = mac ] && has_mac=1
+    done
+    if [ "$has_mac" = 1 ] && [ ! -x "$recorder" ]; then
+        printf 'gbt rec: mac: recorder not found: %s\n' "$recorder" >&2
+        exit 1
+    fi
+    fifo=${GBT_MAC_FIFO:-~/.config/goluboytooth/capture.d/mac.fifo}
+
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/gbt.XXXXXX") || exit 1
+    remote_out=$tmp/remote.out
+    writer_out=$tmp/writer.out
+    audio=$tmp/audio
+    control=$tmp/control
+    rdir=
+    rssh=
+    wssh=
+    rec=
+    rssh_rc=
+    rec_rc=
+    stopping=0
+    failed=0
+    fd7=0
+    fd9=0
+    ready_ok=0
+    : > "$remote_out"
+    if [ "$has_mac" = 1 ]; then
+        : > "$writer_out"
+    fi
+    trap 'stopping=1' INT TERM HUP
+    if ! mkfifo "$control"; then
+        rm -rf "$tmp"
+        exit 1
+    fi
+    if [ "$has_mac" = 1 ] && ! mkfifo "$audio"; then
+        rm -rf "$tmp"
+        exit 1
+    fi
+
+    # The Mac mic writer: opens the hub FIFO only once a hub reader attaches.
+    if [ "$has_mac" = 1 ]; then
+        writer_script='p=$1
+case "$p" in
+  "~") p=$HOME ;;
+  "~/"*) p=$HOME/${p#\~/} ;;
+esac
+if [ ! -p "$p" ]; then
+  mkdir -p "$(dirname "$p")" || exit 1
+  mkfifo -m 600 "$p" || exit 1
+fi
+printf "waiting\n"
+exec 3>"$p" || exit 1
+printf "ready\n"
+exec cat >&3'
+        writer_cmd="sh -c $(shquote "$writer_script") sh $(shquote "$fifo")"
+        exec 9<>"$audio"
+        fd9=1
+        ( trap '' INT; exec ssh -T "$hub" "$writer_cmd" < "$audio" > "$writer_out" 9>&- ) &
+        wssh=$!
+        _i=0
+        while [ "$_i" -lt 400 ] && [ "$stopping" -eq 0 ]; do
+            if grep -q '^waiting$' "$writer_out" 2>/dev/null; then
+                break
+            fi
+            if ! kill -0 "$wssh" 2>/dev/null; then
+                break
+            fi
+            sleep 0.05
+            _i=$((_i+1))
+        done
+        if [ "$stopping" -eq 0 ] && ! grep -q '^waiting$' "$writer_out" 2>/dev/null; then
+            failed=1
+        fi
+    fi
+
+    # The hub side records all requested endpoints in a fresh temporary directory and
+    # stops when its stdin (the ssh channel) closes.  A shell builtin reads the channel so
+    # no extra process can keep the session or the mic open.
+    remote_script='set -u
+d=$(mktemp -d "${TMPDIR:-/tmp}/gbt.XXXXXX") || exit 1
+printf "dir %s\n" "$d"
+cd "$d" || exit 1
+if command -v gbt >/dev/null 2>&1; then
+  rgbt=gbt
+else
+  rgbt=$HOME/.local/bin/gbt
+fi
+exec 4<&0
+"$rgbt" rec "$@" &
+pid=$!
+( while read -r _line <&4; do :; done; kill -TERM "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+watcher=$!
+wait "$pid"
+rc=$?
+kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
+exit "$rc"'
+    if [ "$failed" = 0 ] && [ "$stopping" = 0 ]; then
+        remote_args=
+        for _n in "$@"; do
+            remote_args="$remote_args $(shquote "$_n")"
+        done
+        remote_cmd="sh -c $(shquote "$remote_script") sh$remote_args"
+        exec 7<>"$control"
+        fd7=1
+        ( trap '' INT; exec ssh -T "$hub" "$remote_cmd" < "$control" > "$remote_out" 7>&- ) &
+        rssh=$!
+        _i=0
+        while [ "$_i" -lt 400 ] && [ "$stopping" -eq 0 ]; do
+            _first=$(sed -n '1p' "$remote_out" 2>/dev/null)
+            case $_first in
+                "dir "*)
+                    rdir=${_first#dir }
+                    break
+                    ;;
+            esac
+            if ! kill -0 "$rssh" 2>/dev/null; then
+                break
+            fi
+            sleep 0.05
+            _i=$((_i+1))
+        done
+        if [ -z "$rdir" ] && [ "$stopping" = 0 ]; then
+            failed=1
+        fi
+    fi
+    if [ "$failed" = 0 ] && [ "$stopping" = 0 ] && [ "$has_mac" = 1 ]; then
+        _i=0
+        while [ "$_i" -lt 400 ] && [ "$stopping" -eq 0 ]; do
+            if grep -q '^ready$' "$writer_out" 2>/dev/null; then
+                break
+            fi
+            if ! kill -0 "$rssh" 2>/dev/null || ! kill -0 "$wssh" 2>/dev/null; then
+                break
+            fi
+            sleep 0.05
+            _i=$((_i+1))
+        done
+        if [ "$stopping" -eq 0 ] && ! grep -q '^ready$' "$writer_out" 2>/dev/null; then
+            failed=1
+        fi
+    fi
+    if [ "$failed" = 0 ] && [ "$stopping" = 0 ] && [ "$has_mac" = 1 ]; then
+        ( trap '' INT; exec "$recorder" > "$audio" 9>&- ) &
+        rec=$!
+        exec 9>&-
+        fd9=0
+    fi
+    if [ "$failed" = 0 ] && [ "$stopping" = 0 ]; then
+        ready_ok=1
+        while [ "$stopping" -eq 0 ]; do
+            if ! kill -0 "$rssh" 2>/dev/null; then
+                break
+            fi
+            if [ "$has_mac" = 1 ]; then
+                if ! kill -0 "$wssh" 2>/dev/null; then
+                    break
+                fi
+                if ! kill -0 "$rec" 2>/dev/null; then
+                    break
+                fi
+            fi
+            sleep 0.05
+        done
+    fi
+    unexpected=0
+    if [ "$stopping" -eq 0 ] && [ "$failed" = 0 ]; then
+        unexpected=1
+    fi
+
+    if [ -n "$rec" ]; then
+        terminate "$rec"
+        wait "$rec" 2>/dev/null
+        rec_rc=$?
+    fi
+    if [ "$fd9" = 1 ]; then
+        exec 9>&-
+        fd9=0
+    fi
+    if [ -n "$wssh" ]; then
+        terminate "$wssh"
+        wait "$wssh" 2>/dev/null
+    fi
+    if [ "$fd7" = 1 ]; then
+        exec 7>&-
+        fd7=0
+    fi
+    if [ -n "$rssh" ]; then
+        _i=0
+        while kill -0 "$rssh" 2>/dev/null && [ "$_i" -lt 100 ]; do
+            sleep 0.05
+            _i=$((_i+1))
+        done
+        if kill -0 "$rssh" 2>/dev/null; then
+            _i=0
+            while kill -0 "$rssh" 2>/dev/null && [ "$_i" -lt 20 ]; do
+                kill "$rssh" 2>/dev/null
+                sleep 0.05
+                _i=$((_i+1))
+            done
+            if kill -0 "$rssh" 2>/dev/null; then
+                kill -9 "$rssh" 2>/dev/null
+            fi
+        fi
+        wait "$rssh" 2>/dev/null
+        rssh_rc=$?
+    fi
+
+    # Fetch the recorded files from the hub temporary directory into the Mac current folder.
+    if [ -n "$rdir" ]; then
+        for _n in "$@"; do
+            if ssh -T "$hub" "cat $(shquote "$rdir/$_n.wav")" > "$tmp/$_n.wav" 2>/dev/null; then
+                mv "$tmp/$_n.wav" "$_n.wav" || failed=1
+            else
+                printf 'gbt rec: %s: fetch failed\n' "$_n" >&2
+                failed=1
+            fi
+        done
+        ssh -T "$hub" "rm -rf $(shquote "$rdir")" >/dev/null 2>&1 || true
+    fi
+    rm -rf "$tmp"
+    trap - INT TERM HUP
+
+    if [ "$stopping" = 0 ]; then
+        exit 1
+    fi
+    if [ "$failed" = 0 ] && [ "$unexpected" = 0 ]; then
+        if [ "$ready_ok" = 0 ]; then
+            exit 0
+        fi
+        if [ "${rssh_rc:-1}" != 0 ]; then
+            failed=1
+        fi
+        if [ "$has_mac" = 1 ] && [ "${rec_rc:-1}" != 0 ]; then
+            failed=1
+        fi
+    fi
+    if [ "$failed" = 0 ]; then
+        exit 0
+    fi
+    exit 1
+}
+
 status=0
+has_bose=0
 for name do
-    case $name in
-        mac) send_mac ;;
-        *)
-            printf 'gbt rec: %s: unknown endpoint\n' "$name" >&2
-            status=1
-            ;;
-    esac
+    [ "$name" = bose ] && has_bose=1
 done
+if [ "$has_bose" = 1 ]; then
+    known=
+    for name do
+        case $name in
+            bose|mac) known="$known $name" ;;
+            *)
+                printf 'gbt rec: %s: unknown endpoint\n' "$name" >&2
+                status=1
+                ;;
+        esac
+    done
+    # shellcheck disable=SC2086
+    send_group $known
+    grc=$?
+    [ "$grc" -ne 0 ] && status=1
+else
+    for name do
+        case $name in
+            mac) send_mac ;;
+            *)
+                printf 'gbt rec: %s: unknown endpoint\n' "$name" >&2
+                status=1
+                ;;
+        esac
+    done
+fi
 exit "$status"

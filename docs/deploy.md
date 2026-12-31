@@ -309,26 +309,44 @@ The fanout behind `capture` is `netaudio fanout PRIMARY DIR ATTACHED`, started b
 stdin to the primary listener FIFO and to every subscriber FIFO in `DIR` that has a reader, and
 creates `ATTACHED` while a primary listener is paired. It is run by the bridge, not by hand.
 
-### Record the Mac mic over SSH (row 8.3)
+### Install on the Mac and record both mics (rows 8.3 and 8.4)
 
-Give the hub's `mac` endpoint a pipe path, for example
-`{"endpoints": {"mac": {"source": "pipe", "path": "/home/USER/.config/goluboytooth/capture.d/mac.fifo"}}}`.
-On the Mac, `packaging/gbt rec mac` runs the Mac recorder built from `packaging/mac-recorder.c`
-with the Mac's own clang (raw s16le mono 16 kHz on stdout; Zig on the hub ships no Darwin
-AudioToolbox framework or SDK, so this is the small C exception in [Design](design.md)):
+From the repository checkout on the Mac, one command installs the launcher and recorder:
 
 ```sh
-clang -O2 -Wall -Wextra -o mac-recorder packaging/mac-recorder.c \
-  -framework AudioToolbox -framework CoreFoundation
-GBT_HUB=user@hub GBT_MAC_FIFO=/home/USER/.config/goluboytooth/capture.d/mac.fifo \
-  ./packaging/gbt rec mac
+packaging/install-mac.sh
 ```
 
-`GBT_RECORDER` overrides the recorder path (default `mac-recorder` next to `gbt`). The launcher
-connects over `ssh -T`: the remote side creates the FIFO if missing, opens it for writing (which
-blocks until the hub reader attaches), prints `ready`, and execs `cat > FIFO`; only after `ready`
-does the launcher start the recorder, so the Mac mic is not opened while no hub reader is
-asking. The hub's `gbt rec mac` reads the same pipe endpoint and writes `mac.wav`. The recording
+It builds `packaging/mac-recorder.c` with the Mac's own clang (raw s16le mono 16 kHz on stdout;
+Zig on the hub ships no Darwin AudioToolbox framework or SDK, so this is the small C exception
+in [Design](design.md)) and installs `mac-recorder` and `gbt` in `~/.local/bin` (`GBT_BIN_DIR`
+and `GBT_CLANG` override the directory and compiler). Add `~/.local/bin` to `PATH` if it is not
+there already. By hand the two build steps are `clang -O2 -Wall -Wextra -o mac-recorder
+packaging/mac-recorder.c -framework AudioToolbox -framework CoreFoundation` and copying
+`packaging/gbt` next to it.
+
+Give the hub's `bose` and `mac` endpoints sources, for example
+`{"endpoints": {"bose": {"source": "capture"}, "mac": {"source": "pipe", "path": "/home/USER/.config/goluboytooth/capture.d/mac.fifo"}}}`.
+Then, on the Mac, in the folder where the files should land:
+
+```sh
+GBT_HUB=user@hub GBT_MAC_FIFO=/home/USER/.config/goluboytooth/capture.d/mac.fifo \
+  gbt rec bose mac
+```
+
+The launcher records both mics on the hub in a temporary directory, streams the Mac mic over
+`ssh -T` into the hub `mac` pipe once the hub reader attaches, and stops on Ctrl-C. It then copies
+`bose.wav` and `mac.wav` into the Mac's current folder and removes the hub temporary directory;
+both files start within 0.5 s of each other. `gbt rec bose` without `mac` records just the Bose
+mic this way. `gbt rec mac` alone streams only the Mac mic as before.
+
+### Record the Mac mic over SSH (row 8.3)
+
+The Mac launcher connects over `ssh -T`: the remote side creates the FIFO if missing, opens it
+for writing (which blocks until the hub reader attaches), prints `ready`, and execs `cat > FIFO`;
+only after `ready` does the launcher start the recorder, so the Mac mic is not opened while no hub
+reader is asking. `GBT_RECORDER` overrides the recorder path (default `mac-recorder` next to
+`gbt`). The hub's `gbt rec mac` reads the same pipe endpoint and writes `mac.wav`. The recording
 is crash-only: Ctrl-C stops the launcher and recorder; if SSH, the hub reader or the recorder
 dies, the closed pipe makes the other end stop by itself; if the Mac launcher is killed even with
 `kill -9`, the recorder sees its parent gone and releases the mic. The launcher stops `ssh` and the

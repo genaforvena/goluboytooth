@@ -289,6 +289,7 @@ test "gbt rec idles after a pipe writer closes and still exits 0 on Ctrl-C" {
 const fake_ssh =
     \\#!/bin/sh
     \\printf '%s\n' "$$" > "$FAKE_SSH_PID"
+    \\if [ -n "${FAKE_REMOTE_CWD:-}" ]; then cd "$FAKE_REMOTE_CWD" || exit 1; fi
     \\for last do :; done
     \\exec sh -c "$last"
 ;
@@ -327,11 +328,16 @@ fn setupMacHarness(arena: std.mem.Allocator, tmp: *std.testing.TmpDir) !MacHarne
     try tmp.dir.writeFile(io, .{ .sub_path = "pcm.dat", .data = &pcm });
     try tmp.dir.createDirPath(io, "bin");
     try tmp.dir.writeFile(io, .{ .sub_path = "bin/ssh", .data = fake_ssh });
+    const remote_gbt = try std.fmt.allocPrint(arena, "#!/bin/sh\nexec \"{s}\" \"$@\"\n", .{exe});
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/gbt", .data = remote_gbt });
     try tmp.dir.writeFile(io, .{ .sub_path = "fakerec", .data = fake_recorder });
     const devices = try std.fmt.allocPrint(arena,
-        \\{{"endpoints":{{"mac":{{"source":"pipe","path":"{s}/mac.fifo"}}}}}}
+        \\{{"endpoints":{{
+        \\"bose":{{"source":"pipe","path":"{s}/bose.in"}},
+        \\"mac":{{"source":"pipe","path":"{s}/mac.fifo"}}
+        \\}}}}
         \\
-    , .{root});
+    , .{ root, root });
     try tmp.dir.writeFile(io, .{ .sub_path = "devices.json", .data = devices });
 
     var env = std.process.Environ.Map.init(arena);
@@ -346,7 +352,7 @@ fn setupMacHarness(arena: std.mem.Allocator, tmp: *std.testing.TmpDir) !MacHarne
     try env.put("FAKE_REC_PID", try std.fmt.allocPrint(arena, "{s}/rec.pid", .{root}));
     try env.put("FAKE_REC_CLOSED", try std.fmt.allocPrint(arena, "{s}/rec.closed", .{root}));
     try env.put("FAKE_SSH_PID", try std.fmt.allocPrint(arena, "{s}/ssh.pid", .{root}));
-    const chmod = try runShell(arena, root, "chmod +x bin/ssh fakerec", &env);
+    const chmod = try runShell(arena, root, "chmod +x bin/ssh bin/gbt fakerec", &env);
     if (chmod.code != 0) return error.ChmodFailed;
     return .{ .root = root, .exe = exe, .mac_gbt = mac_gbt, .env = env };
 }
@@ -806,4 +812,131 @@ test "gbt rec mac exits when ssh ignores TERM while waiting for a hub reader" {
     try std.testing.expect(elapsed <= 5);
     const mac_err = try tmp.dir.readFileAlloc(io, "mac.err", arena, .limited(1 << 20));
     try std.testing.expectEqualStrings("", mac_err);
+}
+
+test "gbt rec bose mac leaves both files in the Mac folder starting within 0.5 s" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var h = try setupMacHarness(arena, &tmp);
+    const remote_dir = try std.fmt.allocPrint(arena, "{s}/remote", .{h.root});
+    try tmp.dir.createDirPath(io, "local");
+    try tmp.dir.createDirPath(io, "remote");
+    try h.env.put("FAKE_REMOTE_CWD", remote_dir);
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo bose.in || exit 90
+        \\( while :; do cat "$FAKE_PCM"; sleep 0.02; done ) > bose.in &
+        \\bpid=$!
+        \\cd local || exit 91
+        \\env --default-signal=INT "{s}" rec bose mac > out 2> err &
+        \\mpid=$!
+        \\bstart= mstart= i=0
+        \\while [ "$i" -lt 400 ]; do
+        \\  if [ -z "$bstart" ]; then
+        \\    for f in "{s}"/gbt.*/bose.wav; do
+        \\      [ -f "$f" ] || continue
+        \\      if [ "$(wc -c < "$f")" -gt 44 ]; then bstart=$(date +%s%N); break; fi
+        \\    done
+        \\  fi
+        \\  if [ -z "$mstart" ]; then
+        \\    for f in "{s}"/gbt.*/mac.wav; do
+        \\      [ -f "$f" ] || continue
+        \\      if [ "$(wc -c < "$f")" -gt 44 ]; then mstart=$(date +%s%N); break; fi
+        \\    done
+        \\  fi
+        \\  [ -n "$bstart" ] && [ -n "$mstart" ] && break
+        \\  sleep 0.02
+        \\  i=$((i+1))
+        \\done
+        \\sleep 0.3
+        \\kill -INT "$mpid"
+        \\wait "$mpid"; rc=$?
+        \\kill "$bpid" 2>/dev/null
+        \\wait "$bpid" 2>/dev/null
+        \\sleep 0.2
+        \\rpid=$(cat "{s}/rec.pid" 2>/dev/null)
+        \\if [ -n "$rpid" ] && kill -0 "$rpid" 2>/dev/null; then rec_alive=yes; else rec_alive=no; fi
+        \\leftover=$(ls -d "{s}"/gbt.* 2>/dev/null | wc -l | tr -d ' ')
+        \\printf 'rc=%s bstart=%s mstart=%s rec_alive=%s leftover=%s\n' \
+        \\  "$rc" "${{bstart:-none}}" "${{mstart:-none}}" "$rec_alive" "$leftover" > "{s}/result"
+        \\exit 0
+    , .{ h.mac_gbt, h.root, h.root, h.root, h.root, h.root });
+    const r = try runShell(arena, h.root, script, &h.env);
+    try std.testing.expectEqualStrings("", r.out);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+    const result = try readResult(arena, &tmp);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rc=0 ") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "rec_alive=no") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result, "leftover=0") != null);
+    const b_field = std.mem.sliceTo(result[std.mem.indexOf(u8, result, "bstart=").? + "bstart=".len ..], ' ');
+    const m_field = std.mem.sliceTo(result[std.mem.indexOf(u8, result, "mstart=").? + "mstart=".len ..], ' ');
+    try std.testing.expect(!std.mem.eql(u8, b_field, "none"));
+    try std.testing.expect(!std.mem.eql(u8, m_field, "none"));
+    const bstart = try std.fmt.parseInt(u64, b_field, 10);
+    const mstart = try std.fmt.parseInt(u64, m_field, 10);
+    const skew = if (bstart > mstart) bstart - mstart else mstart - bstart;
+    try std.testing.expect(skew <= 500 * std.time.ns_per_ms);
+
+    const bose_wav = try tmp.dir.readFileAlloc(io, "local/bose.wav", arena, .limited(1 << 22));
+    try checkWav(bose_wav, 0);
+    try std.testing.expect(bose_wav.len > 44 + 2048);
+    const mac_wav = try tmp.dir.readFileAlloc(io, "local/mac.wav", arena, .limited(1 << 22));
+    try checkWav(mac_wav, 0);
+    try std.testing.expect(mac_wav.len > 44 + 2048);
+    const launcher_err = try tmp.dir.readFileAlloc(io, "local/err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", launcher_err);
+    const launcher_out = try tmp.dir.readFileAlloc(io, "local/out", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", launcher_out);
+}
+
+test "install-mac installs the gbt launcher and builds mac-recorder with clang" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [4096]u8 = undefined;
+    const root = try arena.dupe(u8, root_buf[0..try tmp.dir.realPath(io, &root_buf)]);
+
+    var env = std.process.Environ.Map.init(arena);
+    try env.put("PATH", "/usr/bin:/bin");
+    try env.put("GBT_BIN_DIR", try std.fmt.allocPrint(arena, "{s}/installed", .{root}));
+    try env.put("GBT_CLANG", try std.fmt.allocPrint(arena, "{s}/fake-clang", .{root}));
+    try env.put("FAKE_CLANG_ARGS", try std.fmt.allocPrint(arena, "{s}/clang.args", .{root}));
+    const fake_clang =
+        \\#!/bin/sh
+        \\out=
+        \\args="$*"
+        \\while [ "$#" -gt 0 ]; do
+        \\  if [ "$1" = "-o" ]; then out=$2; shift 2; else shift; fi
+        \\done
+        \\[ -n "$out" ] || exit 1
+        \\printf '#!/bin/sh\nexit 0\n' > "$out"
+        \\chmod 755 "$out"
+        \\printf '%s\n' "$args" > "$FAKE_CLANG_ARGS"
+    ;
+    try tmp.dir.writeFile(io, .{ .sub_path = "fake-clang", .data = fake_clang });
+    const mode = try runShell(arena, root, "chmod +x fake-clang", &env);
+    try std.testing.expectEqual(@as(u8, 0), mode.code);
+
+    const installer = try std.Io.Dir.cwd().realPathFileAlloc(io, "packaging/install-mac.sh", arena);
+    const r = try runShell(arena, root, installer, &env);
+    try std.testing.expectEqual(@as(u8, 0), r.code);
+
+    const args = try tmp.dir.readFileAlloc(io, "clang.args", arena, .limited(4096));
+    try std.testing.expect(std.mem.indexOf(u8, args, "mac-recorder.c") != null);
+    try std.testing.expect(std.mem.indexOf(u8, args, "-framework AudioToolbox") != null);
+    const installed_gbt = try tmp.dir.readFileAlloc(io, "installed/gbt", arena, .limited(1 << 20));
+    const source_gbt = try std.Io.Dir.cwd().readFileAlloc(io, "packaging/gbt", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings(source_gbt, installed_gbt);
+    const recorder = try tmp.dir.readFileAlloc(io, "installed/mac-recorder", arena, .limited(4096));
+    try std.testing.expect(std.mem.startsWith(u8, recorder, "#!/bin/sh"));
+    const exec_check = try runShell(arena, root, "[ -x installed/gbt ] && [ -x installed/mac-recorder ]", &env);
+    try std.testing.expectEqual(@as(u8, 0), exec_check.code);
 }

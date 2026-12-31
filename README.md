@@ -176,11 +176,15 @@ has the hub install, the client commands (including Windows) and the hardware ch
   block so a `kill -9` leaves a playable file. It reads only `endpoints` (the connect loop reads
   the same file's `speaker` object), keeps running even when every named endpoint failed, and
   on exit names an unknown, absent or silent endpoint on stderr and exits 1 while the good ones
-  recorded. On the Mac, `packaging/gbt rec mac` runs the clang-built `packaging/mac-recorder.c`
-  and pipes its raw stream over SSH (`GBT_HUB`, remote FIFO `GBT_MAC_FIFO`) into the hub's `mac`
+  recorded. On the Mac, `packaging/install-mac.sh` builds `packaging/mac-recorder.c` with the
+  Mac's own clang and installs `gbt` and `mac-recorder` in `~/.local/bin`; `GBT_BIN_DIR` and
+  `GBT_CLANG` override the destination and compiler. `packaging/gbt rec mac` runs the recorder and
+  pipes its raw stream over SSH (`GBT_HUB`, remote FIFO `GBT_MAC_FIFO`) into the hub's `mac`
   pipe endpoint; SSH, hub-reader, recorder or launcher death stops the mic and connection. Ctrl-C
   sends SIGTERM and then SIGKILL after a 1-second grace, so a recorder or `ssh` that ignores
-  SIGTERM cannot keep the launcher waiting.
+  SIGTERM cannot keep the launcher waiting. `gbt rec bose mac` on the Mac records both mics:
+  the hub writes `bose.wav` and `mac.wav` together, and on Ctrl-C the launcher copies both files
+  into the Mac's current folder; the two recordings start within 0.5 s of each other.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect
