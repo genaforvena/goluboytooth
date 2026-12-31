@@ -169,6 +169,10 @@ has the hub install, the client commands (including Windows) and the hardware ch
 - The bridge owns the speaker capture path (`~/.config/goluboytooth/capture.fifo`), keeps playback
   on the speaker sink, and publishes link, stream and capture state in `stream-status`. `gbt-audio`
   takes no arguments: any argument (including `--help`) prints usage and exits 3 before starting.
+- `gbt rec NAME...` on the hub records named endpoints from the site file's `endpoints` object
+  to `NAME.wav` (16 kHz mono s16le) until Ctrl-C; the header is rewritten after every block so a
+  `kill -9` leaves a playable file. An unknown, absent or silent endpoint is named on stderr and
+  exits 1 while the others record.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect

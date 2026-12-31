@@ -278,6 +278,26 @@ stale). As with the rest of the file, a missing status file or
 one whose `written` timestamp is older than 30 seconds is UNKNOWN/RED for capture state too.
 The user manager has linger enabled, so the enabled units start on hub boot without a login.
 
+### Record named endpoints on the hub (row 8.2)
+
+The site file may carry an `endpoints` object mapping names to sources, for example:
+
+```json
+{"endpoints": {"bose": {"source": "capture"},
+               "mac":  {"source": "pipe", "path": "/path/to/mac.fifo"}}}
+```
+
+`capture` creates `<capture-dir>/<name>.fifo` (`GBT_CAPTURE_DIR`, default
+`~/.config/goluboytooth/capture.d`) and reads it as one subscriber of the shared Bose capture
+fanout, so Mishe's listener keeps working; `pipe` reads an existing FIFO or stream path. `gbt rec
+NAME...` writes `NAME.wav` (16 kHz mono s16le PCM) in the current directory for each named
+endpoint until Ctrl-C/SIGTERM. The RIFF header is rewritten after every 4 KiB block, so a
+`kill -9` leaves a playable file, and a capture subscriber FIFO is removed on a clean stop. An
+unknown name, an absent path or a source that delivered no non-zero samples is named on stderr
+(`gbt rec: NAME: unknown endpoint`, `absent`, `silent`) and the command exits 1 after the other
+named endpoints keep recording; all good endpoints exit 0. Wrong arguments print `usage: gbt
+rec NAME...` and exit 3.
+
 Desired state can be edited live in `~/.config/goluboytooth/devices.json`; `"wanted": false`
 leaves the speaker alone, and leaving the field out (or removing it) means `true`, without
 restarting the service. A file the loop cannot read is not "no speaker": the loop prints

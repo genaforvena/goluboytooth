@@ -21,6 +21,7 @@ done
 mkdir -p "$bindir" "$confdir" "$unitdir" "$wpdir"
 install -m 755 "$repo/zig-out/bin/goluboytooth" "$bindir/goluboytooth"
 install -m 755 "$repo/zig-out/bin/netaudio" "$bindir/netaudio"
+install -m 755 "$repo/zig-out/bin/gbt" "$bindir/gbt"
 install -m 755 "$repo/packaging/gbt-audio.sh" "$bindir/gbt-audio"
 if [ -n "${GBT_DEVICES:-}" ]; then
   install -m 600 "$GBT_DEVICES" "$confdir/devices.json"

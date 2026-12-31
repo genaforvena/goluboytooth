@@ -27,7 +27,13 @@
 ## House audio
 
 Endpoints are names (`bose`, `mac`) mapped to real devices in the site file; no address or host name
-goes into git. The hub owns each shared mic once and hands a copy to everyone who asks, so a
+goes into git. The site file's `endpoints` object maps each name to its source (`{"source":
+"capture"}` for the hub's shared capture FIFO subscriber, `{"source": "pipe", "path": "..."}` for
+a stream fed into a FIFO or pipe). On the hub, `gbt rec NAME...` writes `NAME.wav` (16 kHz mono
+s16le) for each named endpoint until Ctrl-C, rewriting the RIFF header after every block so the
+file is playable even after `kill -9`; an unknown name, an absent path or a source that delivers
+no non-zero samples is named on stderr and makes the command exit 1 after the other endpoints
+have recorded. The hub owns each shared mic once and hands a copy to everyone who asks, so a
 recording never takes Mishe's ear away: the existing capture FIFO stays and becomes one consumer
 among several. Recordings are for listening and transcribing: separate files, one per mic, starting
 within 0.5 s of each other. Sample alignment and mixing are out of scope, as are `play`, routing and
