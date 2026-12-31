@@ -438,6 +438,9 @@ const World = struct {
     /// Object-tree reads served. Counted instead of wall-clock time to tell an absent-retry
     /// pass (one look) from one that polls a second time under loaded CI runners.
     looks: u32 = 0,
+    /// Bus connections accepted. Tests wait a bounded time for the expected count so a
+    /// loaded runner that cuts a client call short fails them instead of hanging forever.
+    accepted: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
 
     fn objects(w: World, b: *dbus.Builder) !void {
         const all = try openArray(b);
@@ -683,7 +686,21 @@ fn serveStream(io: Io, stream: Io.net.Stream, w: *World) !void {
 /// Serve one client on the sequential fake bus.
 fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
     const stream = try server.accept(io);
+    _ = w.accepted.fetchAdd(1, .acquire);
     try serveStream(io, stream, w);
+}
+
+/// Wait a bounded time for the fake bus to accept `n` connections. Under load the client can
+/// give up before an expected call, which used to leave `Future.await` blocked forever.
+fn awaitAccepted(io: Io, w: *World, n: u32, seconds: u32) !void {
+    const deadline = Io.Clock.Timestamp.now(io, .awake).addDuration(.{
+        .raw = .fromSeconds(seconds),
+        .clock = .awake,
+    });
+    while (w.accepted.load(.acquire) < n) {
+        if (Io.Clock.Timestamp.now(io, .awake).compare(.gte, deadline)) return error.FakeBusFewConnections;
+        try io.sleep(.fromMilliseconds(10), .awake);
+    }
 }
 
 /// Run one pass of the loop against a fake bus that serves the three connections it may make.
@@ -708,7 +725,7 @@ fn passAgainst(w: *World, clients: usize, connect_timeout_s: i64) !reconcile.Sta
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = connect_timeout_s };
     const status = reconcile.pass(&bluez, true);
-    try served.await(io);
+    try awaitAccepted(io, w, @intCast(clients), 2);
     return status;
 }
 
@@ -1132,7 +1149,7 @@ test "a slow InProgress reply still sends Disconnect" {
         .clock = .awake,
     });
     try bluez.connect();
-    try served.await(io);
+    try awaitAccepted(io, &w, 2, 2);
     try std.testing.expectEqual(1, w.disconnects);
     try std.testing.expect(!w.stuck);
     try std.testing.expect(w.link and w.audio);
@@ -1168,7 +1185,7 @@ test "a slow object tree reply plus a silent profile stays within the connect bu
     try std.testing.expect(!w.link and !w.audio);
     try std.testing.expectEqual(0, w.busy_connects);
     try bluez.connect();
-    try served.await(io);
+    try awaitAccepted(io, &w, 3, 2);
     try std.testing.expect(w.link and w.audio);
     try std.testing.expectEqual(0, w.busy_connects);
 }
