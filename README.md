@@ -7,20 +7,23 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is not connected as of 2026-12-31 08:11Z. The hub rebooted at
-2026-12-31 07:58:13Z (the previous boot ended 2026-12-27 18:07:56Z); both user units came
-back active at 07:58:28Z and the speaker stayed unconnected. It was connected from
-2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24
-14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z
-until 16:41:13Z (22 s). It is paired and bonded; `bluetoothctl info` showed `Connected: no`
-in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z, with 0 `MediaTransport1` objects.
-BlueZ (pid 949, started with the boot at 07:58:19Z in `bluetooth.service`) logs `a2dp-sink
-profile connect failed ... Protocol not available` and the same for `a2dp-source` every 5
-seconds (159 of each by 08:11:35Z and continuing), with 0 `Device or resource busy` and 0
-`Host is down` lines in this boot. There is no bluez sink on the hub, `link-status` stays
-`not-connected`, `stream-status` stays fresh with `error:"no_speaker_sink"`, and no UDP
-receiver is bound on port 47990. The live check below has the full snapshot; older snapshots
-are in git history.
+**State:** the speaker is connected as of 2026-12-31 08:17Z, after the hub rebooted at
+2026-12-31 07:58:13Z (the previous boot ended 2026-12-27 18:07:56Z). Both user units came
+back active at 07:58:28Z, but the speaker stayed unconnected for 19 minutes: after the
+headless boot logind reported the seat state `lingering`, so WirePlumber 0.4 never started
+its BlueZ monitor and registered no A2DP endpoints; BlueZ logged `a2dp-sink profile connect
+failed ... Protocol not available` every 5 s. Installing the WirePlumber drop-in
+`bluez_monitor.properties["with-logind"] = false` (`tools/install-hub.sh` installs it; apply
+with `systemctl --user restart wireplumber.service`) registered the endpoints at 08:17:31Z
+and the connect loop reported `connected` at 08:17:37Z; `stream-status` at 08:17:47Z has
+`link:"connected"`, `linked:true`, `flowing:true`, `volume:40`, `card_profile:"a2dp-sink"`,
+`a2dp_sink_available:true`, and the default sink is unchanged (S/PDIF). Before that failure
+it was connected from 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable
+from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26
+from 16:40:51Z until 16:41:13Z (22 s). The 08:11Z snapshot taken before the fix showed
+`Connected: no` in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z with 0 `MediaTransport1`
+objects, 159 `Protocol not available` lines for `a2dp-sink` and 159 for `a2dp-source`, and no
+bluez sink; the full pre-fix snapshot is in git history.
 
 
 The Bose is Mishe's voice in the house
@@ -115,8 +118,9 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-31 08:11Z the speaker
-was not connected: `link-status` rewritten 08:11:35Z `not-connected`; `stream-status`
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-31 08:11Z, before the
+WirePlumber drop-in was installed, the speaker was not connected: `link-status` rewritten
+08:11:35Z `not-connected`; `stream-status`
 written 08:11:36Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`,
 `flowing:false`, `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`,
 `stream_sink:null`, `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`;

@@ -112,8 +112,22 @@ GBT_DEVICES="$PWD/.mishe-tauftauf/operator/devices.json" tools/install-hub.sh --
 ```
 
 This copies the site's devices file to `~/.config/goluboytooth/devices.json` (mode 600), installs
-`goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, and enables two user units. It does
-not start them. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
+`goluboytooth`, `netaudio` and `gbt-audio` in `~/.local/bin`, installs the WirePlumber drop-in
+`~/.config/wireplumber/bluetooth.lua.d/51-goluboytooth-no-logind.lua`
+(`bluez_monitor.properties["with-logind"] = false`), and enables two user units. It does
+not start or restart anything. `AutoEnable=true` is already set in `/etc/bluetooth/main.conf`.
+
+The drop-in is required on this headless hub. Observed 2026-12-31: after the reboot at 07:58:13Z
+logind reported the seat state `lingering`, so WirePlumber 0.4 never created its BlueZ monitor
+(zero `Endpoint registered` lines in `bluetoothd`, vs 20 at the previous boot), and BlueZ logged
+`a2dp-sink profile connect failed ... Protocol not available` and the same for `a2dp-source`
+every 5 s while the connect loop honestly reported `UNKNOWN (unreachable)`. After installing the
+drop-in and running `systemctl --user restart wireplumber.service`, `bluetoothd` registered all
+20 endpoints, the connect loop logged `speaker: connected` 6 s later, and `stream-status` showed
+`link:"connected"`, `linked:true`, `flowing:true`, `volume:40`, `card_profile:"a2dp-sink"`,
+`a2dp_sink_available:true` with the default sink unchanged. `install-hub.sh` installs the file
+but does not restart WirePlumber; after installing or updating it run
+`systemctl --user restart wireplumber.service` (or reboot).
 
 `gbt-audio --help` prints
 `usage: gbt-audio (takes no arguments; runs the hub audio bridge)` and exits 3 before touching
@@ -471,7 +485,10 @@ receiver was already bound, or after 5 seconds when no receiver is listening).
 3. Speaker power-cycle (row 2.6): switch the speaker off, wait for `UNKNOWN (unreachable)`, switch
    it on; it must be back within 30 seconds and the next sound must play with no computer action.
 4. Hub reboot (row 2.7): reboot the hub; after boot both user units must be active, the speaker
-   connected and sound resumes with no action on any computer.
+   connected and sound resumes with no action on any computer. If `bluetoothd` logs
+   `profile connect failed ... Protocol not available` every 5 s with zero `Endpoint registered`
+   lines, the WirePlumber drop-in is missing or was not loaded (see Hub above): install it and
+   restart `wireplumber.service`.
 5. Bluetooth daemon restart (row 2.8): `sudo systemctl restart bluetooth.service` (the unit is
    `bluetooth.service`; `bluetoothd.service` does not exist); the loop must reconnect
    within 60 seconds and sound must resume. If the journal shows `adapter_off` and stays there,
