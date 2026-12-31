@@ -267,8 +267,11 @@ journal line `audio: capture profile restore failed; profile unreadable, not ret
 normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
-`cat ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` (one listener; the pipe is
-not broadcast; a multi-hundred-MB sample under `/tmp` stalls the root drive, so keep it on the spare one).
+`cat ~/.config/goluboytooth/capture.fifo > "${TMPDIR:-/tmp}/room.raw"` (this is the primary
+listener; the bridge's fanout copies the same capture to every live subscriber FIFO in the
+capture directory at once, rows 8.1 and 8.2, so a recording or another listener does not take
+the stream away; a multi-hundred-MB sample under `/tmp` stalls the root drive, so keep it on the
+spare one).
 The JSON stream status adds `capture_device` (numeric PipeWire source id of the speaker's
 `bluez_input`, or null), `capture_target` (the FIFO path, or null when the target could not be
 created), `capture_flowing` (true only while the capture process has been observed alive with a
