@@ -37,7 +37,7 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 | 7.1 | The keyboard belongs to the house too (needs its model and a plan for pre-boot typing) | owner |
 | 8.1 | One Bose capture serves several consumers at once: the capture FIFO works unchanged for Mishe's listener while a recording reads the same mic; one consumer closing or being killed does not disturb the others; the last one closing restores `a2dp-sink` (fake harness) | verified |
 | 8.2 | On the hub, `gbt rec NAME...` writes `NAME.wav` for each named endpoint until Ctrl-C; files are playable even after `kill -9`; an unknown, absent or silent endpoint is named and exits non-zero while the others record (fake harness) | verified |
-| 8.3 | The Mac mic is an endpoint: a recorder for macOS 10.13 sends it to the hub over SSH and stops by itself when the connection or either end dies, never leaving the mic open (tests with a fake SSH and recorder; building it on the Mac and hearing real audio is row 8.5) | landed |
+| 8.3 | The Mac mic is an endpoint: a recorder for macOS 10.13 sends it to the hub over SSH and stops by itself when the connection or either end dies, never leaving the mic open (tests with a fake SSH and recorder; building it on the Mac and hearing real audio is row 8.5) | verified |
 | 8.4 | From the Mac, `gbt rec bose mac` leaves both files in the current folder, starting within 0.5 s of each other; one documented command installs the launcher and recorder on the Mac | todo |
 | 8.5 | Owner on the Mac: install, record both mics, play both files back | owner |
 
