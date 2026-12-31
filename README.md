@@ -118,26 +118,35 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-31 08:11Z, before the
-WirePlumber drop-in was installed, the speaker was not connected: `link-status` rewritten
-08:11:35Z `not-connected`; `stream-status`
-written 08:11:36Z with `link:"not-connected"`, `link_fresh:true`, `linked:false`,
-`flowing:false`, `volume:null`, `error:"no_speaker_sink"`, `speaker_sink:null`,
-`stream_sink:null`, `a2dp_sink_available:null`, `card_profile:null`, `capture_flowing:false`;
-both units active since the 07:58:13Z boot (connect loop `goluboytooth.service` MainPID 1768
-since 07:58:28Z, NRestarts=0; audio `goluboytooth-audio.service` MainPID 1772 since
-07:58:28Z, NRestarts=0); `ss -lunp | grep ':47990'` was empty (no `netaudio` listener);
-default sink unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker paired and
-bonded, `Connected: no` in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z, with 0
-`MediaTransport1` objects; `bluetoothd` (pid 949, started 07:58:19Z) logged `a2dp-sink
-profile connect failed ... Protocol not available` 159 times and the same for `a2dp-source`
-159 times, every 5 s from 07:58:28Z to 08:11:35Z and continuing, with 0 `Device or resource
-busy` and 0 `Host is down` lines in this boot; `wpctl status` showed no bluez sink; persisted
-volume 40; `netaudio send 127.0.0.1 47990` exited 1 with `netaudio: hub unreachable or route
-not ready (no reply within 5s)`. Earlier live check: at 2026-12-27 06:39Z the speaker was not
-connected, with `Connected: no` in all 8 samples, 5068 `Device or resource busy` lines from
-`bluetoothd` pid 1216811 since 20:38:04Z, and 492 SDP `Host is down` lines; snapshots before
-that are in git history.
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-31 08:21Z the speaker was
+connected: `link-status` rewritten 08:21:27Z `connected`; `stream-status` written 08:21:29Z
+with `link:"connected"`, `link_fresh:true`, `speaker_sink:"2869"`, `stream_sink:"2869"`,
+`linked:true`, `flowing:true`, `volume:40`, `error:null`, `card_profile:"a2dp-sink"`,
+`a2dp_sink_available:true`, `capture_flowing:false`; both user units active since the
+07:58:13Z boot with NRestarts=0 (connect loop `goluboytooth.service` MainPID 1768, audio
+`goluboytooth-audio.service` MainPID 1772, both since 07:58:28Z) and `wireplumber.service`
+active (MainPID 118382 since 08:18:39Z, restarted after the drop-in was installed);
+`ss -lunp | grep ':47990'` shows `netaudio` listening on 0.0.0.0:47990; default sink
+unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded,
+`Connected: yes` in all 4 samples 5 s apart over 08:21:29Z–08:21:49Z; `wpctl status` shows
+the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream playing to it;
+persisted volume 40. The journal shows `speaker: connected` at 08:17:37Z and
+`audio: stream linked to the speaker sink` at 08:17:38Z and again at 08:18:42Z after one
+`audio: playback stopped; retrying` at 08:18:39Z (three `stream node 65 error: no target
+node available` lines as `wireplumber.service` was restarted at 08:18:39Z). Earlier live
+check: at 2026-12-31 08:11Z, before the WirePlumber drop-in was installed, the speaker was
+not connected: `link-status` rewritten 08:11:35Z `not-connected`, `stream-status` written
+08:11:36Z with `link:"not-connected"`, `linked:false`, `flowing:false`, `volume:null`,
+`error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`, no listener on
+UDP 47990, `Connected: no` in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z with 0
+`MediaTransport1` objects, `wpctl status` showing no bluez sink, and `netaudio send 127.0.0.1
+47990` exiting 1 with `netaudio: hub unreachable or route not ready (no reply within 5s)`;
+`bluetoothd` (pid 949, started 07:58:19Z) logged `a2dp-sink profile connect failed ...
+Protocol not available` 159 times and the same for `a2dp-source` 159 times, every 5 s from
+07:58:28Z to 08:11:35Z, with 0 `Device or resource busy` and 0 `Host is down` lines in this
+boot. At 2026-12-27 06:39Z the speaker was also not connected, with `Connected: no` in all 8
+samples, 5068 `Device or resource busy` lines from `bluetoothd` pid 1216811 since 20:38:04Z
+and 492 SDP `Host is down` lines; snapshots before that are in git history.
 The connect loop's history since the capture
 stopped at 2026-12-17 07:16Z is mostly UNKNOWN; the journal shows the link gaps listed above.
 Volume follows the persisted desired volume (`~/.config/goluboytooth/volume`: 50 earlier, 40

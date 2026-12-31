@@ -69,30 +69,33 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph. Last check 2026-12-31
-  08:11Z: the speaker was NOT connected. The hub rebooted at 2026-12-31 07:58:13Z (the
-  previous boot ended 2026-12-27 18:07:56Z); both user units came back active at 07:58:28Z
-  and the speaker stayed unconnected. `link-status` rewritten 08:11:35Z `not-connected`;
-  `stream-status` written 08:11:36Z with `link:"not-connected"`, `speaker_sink:null`,
-  `stream_sink:null`, `linked:false`, `flowing:false`, `volume:null`,
-  `error:"no_speaker_sink"`, `card_profile:null`, `a2dp_sink_available:null`,
-  `capture_flowing:false`; both units active (connect loop MainPID 1768 since 07:58:28Z,
-  NRestarts=0; audio MainPID 1772 since 07:58:28Z, NRestarts=0); no listener on UDP 47990
-  (`ss -lunp | grep ':47990'` empty); default sink unchanged; speaker paired and bonded with
-  `Connected: no` in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z, 0 `MediaTransport1`
-  objects; `wpctl status` showed no bluez sink; persisted volume 40; `netaudio send
+  08:21Z: the speaker was connected. The hub rebooted at 2026-12-31 07:58:13Z (the previous
+  boot ended 2026-12-27 18:07:56Z); after the WirePlumber drop-in (`with-logind = false`,
+  see Hub below) was installed and `wireplumber.service` restarted, the connect loop logged
+  `speaker: connected` at 08:17:37Z. `link-status` rewritten 08:21:27Z `connected`;
+  `stream-status` written 08:21:29Z with `link:"connected"`, `speaker_sink:"2869"`,
+  `stream_sink:"2869"`, `linked:true`, `flowing:true`, `volume:40`, `error:null`,
+  `card_profile:"a2dp-sink"`, `a2dp_sink_available:true`, `capture_flowing:false`; both
+  units active since 07:58:28Z with NRestarts=0 (connect loop MainPID 1768, audio MainPID
+  1772); `wireplumber.service` active (MainPID 118382 since 08:18:39Z); `netaudio` listening
+  on 0.0.0.0:47990; default sink unchanged (S/PDIF); speaker paired and bonded with
+  `Connected: yes` in all 4 samples 5 s apart over 08:21:29Z–08:21:49Z; `wpctl status`
+  shows the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream playing to
+  it; persisted volume 40. The audio journal shows one `audio: playback stopped; retrying`
+  at 08:18:39Z (three `stream node 65 error: no target node available` lines while
+  `wireplumber.service` was restarted) and `audio: stream linked to the speaker sink` again
+  at 08:18:42Z.
+  Earlier check: at 2026-12-31 08:11Z, before the WirePlumber drop-in was installed, the
+  speaker was NOT connected — `bluetoothd` logged `a2dp-sink profile connect failed ...
+  Protocol not available` every 5 s with zero `Endpoint registered` lines, `Connected: no`
+  in all 8 samples over 08:10:57Z–08:11:32Z, no listener on UDP 47990, and `netaudio send
   127.0.0.1 47990` exited 1 with `netaudio: hub unreachable or route not ready (no reply
-  within 5s)`. `bluetoothd` (pid 949, started with the boot at 07:58:19Z in
-  `bluetooth.service`) logs `a2dp-sink profile connect failed ... Protocol not available`
-  and the same for `a2dp-source` every 5 s (159 of each by 08:11:35Z and continuing), with 0
-  `Device or resource busy` and 0 `Host is down` lines in this boot. The bridge journal at
-  startup shows `speaker: UNKNOWN (unreachable)` and `audio: capture profile restore failed;
-  profile unreadable, not retrying`.
-  Earlier check: at 2026-12-27 06:39Z the speaker was not connected, with `Connected: no` in
-  all 8 samples, 5068 `Device or resource busy` lines from `bluetoothd` pid 1216811 since
-  20:38:04Z, and 492 SDP `Host is down` lines; snapshots before that are in git history.
-  The link had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z (23h22m),
-  then connected from 14:14:49Z to 21:10:08Z, and briefly reconnected on 2026-12-26 from
-  16:40:51Z until 16:41:13Z (22 s). Its history since the capture stopped at 2026-12-17
+  within 5s)`. At 2026-12-27 06:39Z the speaker was also not connected, with `Connected:
+  no` in all 8 samples, 5068 `Device or resource busy` lines from `bluetoothd` pid 1216811
+  since 20:38:04Z, and 492 SDP `Host is down` lines; snapshots before that are in git
+  history. The link had been unreachable from 2026-12-24 14:51:48Z to 2026-12-25
+  14:14:49Z (23h22m), then connected until 21:10:08Z, and briefly reconnected on 2026-12-26
+  from 16:40:51Z until 16:41:13Z (22 s). Its history since the capture stopped at 2026-12-17
   07:16Z is mostly UNKNOWN; see the README's State paragraph and [the baseline
   report](baseline-report.md).
 - Ask the connect loop for the speaker state once and get an exit: `goluboytooth --once
