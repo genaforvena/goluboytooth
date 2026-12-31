@@ -185,7 +185,10 @@ has the hub install, the client commands (including Windows) and the hardware ch
   SIGTERM cannot keep the launcher waiting. `gbt rec bose mac` on the Mac records both mics:
   the hub writes `bose.wav` and `mac.wav` together, waits for Bose samples to flow (bounded)
   before starting the Mac recorder, and on Ctrl-C the launcher copies both files into the Mac's
-  current folder; the two recordings start within 0.5 s of each other.
+  current folder; the two recordings start within 0.5 s of each other. An unknown endpoint name
+  is named on stderr (`gbt rec: NAME: unknown endpoint`) and makes the exit code 1; any name
+  other than `bose` or `mac` is left out and not sent to the hub, so `gbt rec bose bogus`
+  records only `bose.wav`.
 - The connect loop (`goluboytooth`) keeps the configured speaker connected and rewrites
   `link-status` every pass. A pass that finds BlueZ reporting the link up with no audio
   transport asks for the A2DP profile within the first half of the 10-second connect

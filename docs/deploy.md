@@ -343,7 +343,10 @@ after the hub reports that `bose.wav` has samples (a bounded wait, so an absent 
 still lets the Mac record and is named by the hub at stop), and stops on Ctrl-C. It then copies
 `bose.wav` and `mac.wav` into the Mac's current folder and removes the hub temporary directory;
 both files start within 0.5 s of each other. `gbt rec bose` without `mac` records just the Bose
-mic this way. `gbt rec mac` alone streams only the Mac mic as before.
+mic this way. `gbt rec mac` alone streams only the Mac mic as before. An unknown endpoint name
+is named on stderr (`gbt rec: NAME: unknown endpoint`) and makes the exit code 1; any name other
+than `bose` or `mac` is left out and not sent to the hub, so `gbt rec bose bogus` records only
+`bose.wav`.
 
 ### Record the Mac mic over SSH (row 8.3)
 
