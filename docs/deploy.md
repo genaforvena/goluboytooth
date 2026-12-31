@@ -436,8 +436,10 @@ Build the sender on the hub (no Windows toolchain is needed):
 zig build -j2 -Doptimize=ReleaseSafe -Dtarget=x86_64-windows --prefix zig-out/windows
 ```
 
-The file is `zig-out/windows/bin/netaudio.exe` (PE32+ x86-64, Zig standard library only; verified
-on the hub 2026-12-19, about 27 s). Copy it to the Windows box. That machine never pairs with the
+The build produces all four executables (plus their `.pdb` files): `zig-out/windows/bin/netaudio.exe`
+is the only one needed on Windows. It is a PE32+ x86-64 console executable, Zig standard library
+only (verified on the hub 2026-12-31: about 10 s; 2026-12-19: about 27 s). Copy it to the
+Windows box. That machine never pairs with the
 speaker and needs no Bluetooth setup; it sends raw s16le, 48000 Hz, stereo UDP to the hub's
 numeric LAN address on port 47990.
 
