@@ -216,10 +216,21 @@ pub fn main(init: std.process.Init) !u8 {
     };
     _ = linux.sigaction(linux.SIG.PIPE, &pipe_ign, null);
 
-    const recs = try arena.alloc(Rec, args.len - 2);
+    const names = args[2..];
+    const recs = try arena.alloc(Rec, names.len);
     var count: usize = 0;
     var any_failed = false;
-    for (args[2..]) |name| {
+    for (names, 0..) |name, idx| {
+        // A duplicated name records once: a second open would unlink/recreate a capture
+        // subscriber FIFO or add a second reader on a pipe FIFO, clobbering the WAV.
+        var dup = false;
+        for (names[0..idx]) |prev| {
+            if (std.mem.eql(u8, prev, name)) {
+                dup = true;
+                break;
+            }
+        }
+        if (dup) continue;
         var rec: Rec = .{ .name = name };
         const cfg_val: ?std.json.Value = if (endpoints_val) |ev|
             (if (ev == .object) ev.object.get(name) else null)

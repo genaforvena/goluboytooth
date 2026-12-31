@@ -168,6 +168,67 @@ test "gbt rec records named endpoints until Ctrl-C and names unknown, absent and
     try std.testing.expectEqual(@as(u32, 0), readU32(silent_wav, 40));
 }
 
+test "gbt rec records a duplicated endpoint name once with one valid WAV" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const io = std.testing.io;
+    const exe = try gbtBinary(arena);
+
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var root_buf: [4096]u8 = undefined;
+    const root = root_buf[0..try tmp.dir.realPath(io, &root_buf)];
+
+    var pcm: [4096]u8 = undefined;
+    for (0..pcm.len) |i| pcm[i] = if (i % 2 == 0) 0x34 else 0x12;
+    try tmp.dir.writeFile(io, .{ .sub_path = "good.dat", .data = &pcm });
+    try tmp.dir.createDirPath(io, "capture.d");
+
+    const devices = try std.fmt.allocPrint(arena,
+        \\{{"endpoints":{{
+        \\"bose":{{"source":"capture"}},
+        \\"mac":{{"source":"pipe","path":"{s}/mac.fifo"}}
+        \\}}}}
+        \\
+    , .{root});
+    try tmp.dir.writeFile(io, .{ .sub_path = "devices.json", .data = devices });
+
+    var env = std.process.Environ.Map.init(arena);
+    try env.put("PATH", "/usr/bin:/bin");
+    try env.put("TMPDIR", root);
+    try env.put("GBT_DEVICES", try std.fmt.allocPrint(arena, "{s}/devices.json", .{root}));
+    try env.put("GBT_CAPTURE_DIR", try std.fmt.allocPrint(arena, "{s}/capture.d", .{root}));
+
+    const script = try std.fmt.allocPrint(arena,
+        \\set +e
+        \\mkfifo mac.fifo || exit 90
+        \\( cat good.dat > mac.fifo; sleep 5 ) & mw=$!
+        \\( i=0; while [ ! -p capture.d/bose.fifo ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i+1)); done
+        \\  exec 3>capture.d/bose.fifo; cat good.dat >&3; sleep 5 ) & bw=$!
+        \\"{s}" rec bose bose mac mac > out 2> err & gp=$!
+        \\sleep 1.5
+        \\kill -INT "$gp"
+        \\wait "$gp"; rc=$?
+        \\kill "$mw" "$bw" 2>/dev/null
+        \\printf 'rc=%s\n' "$rc" > flags
+        \\exit 0
+    , .{exe});
+    const r = try runShell(arena, root, script, &env);
+    try std.testing.expectEqualStrings("", r.out);
+    const flags = try tmp.dir.readFileAlloc(io, "flags", arena, .limited(1024));
+    try std.testing.expect(std.mem.indexOf(u8, flags, "rc=0") != null);
+    const gbt_err = try tmp.dir.readFileAlloc(io, "err", arena, .limited(1 << 20));
+    try std.testing.expectEqualStrings("", gbt_err);
+
+    const bose_wav = try tmp.dir.readFileAlloc(io, "bose.wav", arena, .limited(1 << 20));
+    try checkWav(bose_wav, 0);
+    try std.testing.expectEqual(@as(usize, 44 + 4096), bose_wav.len);
+    const mac_wav = try tmp.dir.readFileAlloc(io, "mac.wav", arena, .limited(1 << 20));
+    try checkWav(mac_wav, 0);
+    try std.testing.expectEqual(@as(usize, 44 + 4096), mac_wav.len);
+}
+
 test "gbt rec WAVs stay playable after kill -9" {
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
