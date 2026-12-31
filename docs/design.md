@@ -7,6 +7,8 @@
    the same recovery path, with no human.
 3. The house speaker belongs to Mishe: one reliable mouth and one reliable ear through this hub,
    reachable by any Wi-Fi computer without pairing it.
+4. Nobody cares about routing or plugging audio in the house, Bluetooth or not: every mic and
+   speaker on a home machine is reachable by name (owner, 2026-12-31).
 
 ## Milestones
 
@@ -19,6 +21,29 @@
 2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including
    Windows (`netaudio.exe`, row 4.6 verified by cross-build and bounded-receive tests; playing
    from a real Windows PC is row 4.7, owner; the UDP protocol is row 4.1).
+3. **House audio in and out, first slice: record** — from the Mac, `gbt rec bose mac` records both
+   mics until Ctrl-C and leaves `bose.wav` and `mac.wav` in the current folder (rows 8.1–8.5).
+
+## House audio
+
+Endpoints are names (`bose`, `mac`) mapped to real devices in the site file; no address or host name
+goes into git. The hub owns each shared mic once and hands a copy to everyone who asks, so a
+recording never takes Mishe's ear away: the existing capture FIFO stays and becomes one consumer
+among several. Recordings are for listening and transcribing: separate files, one per mic, starting
+within 0.5 s of each other. Sample alignment and mixing are out of scope, as are `play`, routing and
+live listening, which come later on the same names.
+
+A recording is crash-only like the rest. A mic is open only while somebody is asking for it: when
+the client, the hub or the connection dies, the recorder on every machine stops by itself, and the
+files written so far are playable. A missing or silent endpoint is reported by name and the others
+carry on; silence is never reported as a good recording.
+
+The Bose mic is phone quality (HFP), and opening it lowers the speaker's playback quality until the
+last listener closes.
+
+The Mac is macOS 10.13.6 with `clang` and `swiftc` but no ffmpeg or sox. Its recorder is Zig if Zig
+can produce a binary that runs there without downloading an SDK; otherwise it is one small C file
+built on the Mac by its own `clang`, and that is the written reason for the exception.
 
 ## Model
 
