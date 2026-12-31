@@ -435,6 +435,9 @@ const World = struct {
     /// Calls that are neither reads of the object tree nor BlueZ calls on the speaker. Should
     /// stay 0: nothing the loop sends may touch the default audio output.
     other: u32 = 0,
+    /// Object-tree reads served. Counted instead of wall-clock time to tell an absent-retry
+    /// pass (one look) from one that polls a second time under loaded CI runners.
+    looks: u32 = 0,
 
     fn objects(w: World, b: *dbus.Builder) !void {
         const all = try openArray(b);
@@ -577,6 +580,7 @@ fn serveStream(io: Io, stream: Io.net.Stream, w: *World) !void {
         var locked = true;
         defer if (locked) w.mutex.unlock(io);
         if (std.mem.find(u8, fields, "GetManagedObjects") != null) {
+            w.looks += 1;
             if (w.look_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.look_delay_ms);
             if (w.connects >= 3 and w.poll_look_delay_ms > 0) try sleepUnlocked(io, w, &locked, w.poll_look_delay_ms);
             // A later pass sees the link down; by then the profile disconnect callbacks settled.
@@ -1240,11 +1244,12 @@ test "a reset Disconnect that eats the Connect deadline reports unreachable" {
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
-    const started = Io.Clock.Timestamp.now(io, .awake);
     const status = reconcile.pass(&bluez, true);
-    const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
     try std.testing.expectEqual(reconcile.Status.unreachable_, status);
-    try std.testing.expect(elapsed_ms <= 10 + 2000 + 2000 + 500);
+    // No post-connect poll may read the object tree again: the absent retry is not waited
+    // for. Count reads instead of asserting wall-clock time, which a loaded CI runner
+    // stretched past the fixed slack (2026-12-31 14:36Z and 14:50Z).
+    try std.testing.expectEqual(@as(u32, 1), w.looks);
 }
 
 // Breaker attack 2026-12-27: the retry link lands 2.1 s after the retry deadline, just past
