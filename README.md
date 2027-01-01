@@ -62,8 +62,8 @@ sessions ran 20:58:45Z–20:58:50Z and 20:58:52Z–20:59:57Z; the two pairs at 2
 and 20:47:47Z–20:48:45Z came from an accidental manual `packaging/gbt-audio.sh` start during a
 docs check. Earlier sessions are in git history. For the current state read `card_profile`,
 `capture_flowing` and `link` in `stream-status`. **Milestone 1** is the Bose as both
-Mishe's mouth and ears: row 4.5 in
-[Acceptance](docs/acceptance.md) is `verified`,
+Mishe's mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `todo` (back from
+verified after the breaker found a regression in the ad545d7 restore bound),
 while the capture path is proven by no-radio tests; live HFP speech on this host was heard on
 2026-12-21 through `headset-head-unit-cvsd` (capture RMS
 42–675 quiet, listener RMS 50–1000, zero-crossing count 1100–2700, Russian speech transcribed),
@@ -146,12 +146,14 @@ showed the speaker paired, bonded and `Connected: yes` in all 4 samples 5 s apar
 stream playing to it; persisted volume 40. The card's listed profiles are `off`,
 `audio-gateway`, `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc`
 (no `a2dp-sink`, so `a2dp_sink_available:false`), and the sink is 1-channel 8 kHz HFP.
-The audio journal shows `speaker sink lost; waiting for it to return` at 04:27:21Z, `capture
-profile restore failed; profile unreadable, not retrying` at 04:27:26Z, `capture profile
 restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:27:17Z, 4003 by
-05:45:18Z, still ongoing), and `stream linked to the speaker sink` at 04:27:34Z. The installed
-bridge (`~/.local/bin/gbt-audio`, Dec 31 16:51) is older than `packaging/gbt-audio.sh` at
-7a0adf0, which bounds that retry when `a2dp-sink` is unavailable; the fixed script starts only
+05:45:18Z, 6133 by 06:24:42Z, still ongoing), and `stream linked to the speaker sink` at
+04:27:34Z. Capture sessions in this boot still logged `capture listener disconnected;
+restoring playback profile` every 11 minutes or so (04:38:35Z through 06:07:14Z) with no
+profile switch, because the installed bridge predates the fixes. The installed bridge
+(`~/.local/bin/gbt-audio`, Dec 31 16:50) is older than `packaging/gbt-audio.sh` (latest
+ad545d7 at 06:14:58Z), whose restore is bounded when `a2dp-sink` is unavailable or a lying
+`pactl` accepts it; the fixed script starts only
 after `tools/install-hub.sh` and a `goluboytooth-audio.service` restart (see
 [Deploying](docs/deploy.md#hub-mesh-home)). A capture listener was attached 05:34Z–05:45:05Z
 (`capture_flowing:true`, `capture_rms:0`, `capture_nonzero_share:0`, then `capture listener

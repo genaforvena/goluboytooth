@@ -300,7 +300,11 @@ not retrying`, and resets that budget when A2DP becomes available again or a cap
 ends. A `pactl` success while the card does not actually change profile does not reset that
 budget either, whether the card lists no `a2dp-sink` (HFP-only) or lists it `available: yes` but
 stays on the capture profile; a claimed success is bounded to one restore until the card's
-observed profile or A2DP availability changes or a capture session ends. A
+observed profile or A2DP availability changes or a capture session ends. Known open defect
+(row 4.5 `todo`, breaker finding of 2027-01-01 06:19Z on ad545d7): the claimed-success bound is
+also not cleared when a capture session starts and the listener closes before recording starts
+in a bridge process that already restored playback, so the card can stay on the capture
+profile. A
 normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
