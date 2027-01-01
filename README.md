@@ -7,15 +7,15 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is connected as of 2027-01-01 05:27Z, after the hub rebooted at
+**State:** the speaker is connected as of 2027-01-01 07:09Z, after the hub rebooted at
 2027-01-01 03:29:33Z (the previous boot ended 2027-01-01 00:38:16Z). The connect loop logged
 `speaker: UNKNOWN (unreachable)` at 03:29:47Z, `connected` at 03:41:47Z, `UNKNOWN
 (unreachable)` at 04:27:27Z and `connected` again at 04:27:33Z. The card is currently on
 `headset-head-unit-cvsd` with `a2dp_sink_available:false` (no `a2dp-sink` profile listed), so
 the stream plays over HFP; `gbt-audio` has logged `capture profile restore failed; retrying`
-about once a second since 04:27:34Z (3099 lines by 05:27:17Z). Both user units are active
+about once a second since 04:27:34Z (8676 lines by 07:09:09Z). Both user units are active
 since 03:29:47Z with NRestarts=0 (connect loop MainPID 1697, audio MainPID 1701,
-wireplumber MainPID 1705). In the previous boot (2026-12-31 07:58:17Z to 2027-01-01
+wireplumber MainPID 1705) and no capture listener is attached. In the previous boot (2026-12-31 07:58:17Z to 2027-01-01
 00:38:16Z) the speaker was connected as of 2026-12-31 08:17Z, after the hub rebooted at
 2026-12-31 07:58:13Z (the boot before that ended 2026-12-27 18:07:56Z). Both user units came
 back active at 07:58:28Z, but the speaker stayed
@@ -132,8 +132,8 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2027-01-01 05:27Z the speaker was
-connected: `link-status` rewritten 05:27:14Z `connected`; `stream-status` written 05:27:17Z
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2027-01-01 07:09Z the speaker was
+connected: `link-status` rewritten 07:09:06Z `connected`; `stream-status` written 07:09:09Z
 with `link:"connected"`, `link_fresh:true`, `speaker_sink:"17585"`, `stream_sink:"17585"`,
 `linked:true`, `flowing:true`, `volume:40`, `error:null`, `card_profile:"headset-head-unit-cvsd"`,
 `a2dp_sink_available:false`, `capture_flowing:false`; both user units active since the
@@ -142,14 +142,15 @@ with `link:"connected"`, `link_fresh:true`, `speaker_sink:"17585"`, `stream_sink
 active (MainPID 1705 since 03:29:47Z); `ss -lunp | grep ':47990'` shows `netaudio` (pid 158917)
 listening on 0.0.0.0:47990; default sink unchanged (the S/PDIF output); `bluetoothctl info`
 showed the speaker paired, bonded and `Connected: yes` in all 4 samples 5 s apart over
-05:26:40Z–05:26:55Z; the `Bose Revolve SoundLink` bluez5 sink is at volume 0.40 with the
+07:08:12Z–07:08:32Z; the `Bose Revolve SoundLink` bluez5 sink is at volume 0.40 with the
 stream playing to it; persisted volume 40. The card's listed profiles are `off`,
 `audio-gateway`, `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc`
 (no `a2dp-sink`, so `a2dp_sink_available:false`), and the sink is 1-channel 8 kHz HFP.
-restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:27:17Z, 4003 by
-05:45:18Z, 6133 by 06:24:42Z, still ongoing), and `stream linked to the speaker sink` at
-04:27:34Z. Capture sessions in this boot still logged `capture listener disconnected;
-restoring playback profile` every 11 minutes or so (04:38:35Z through 06:07:14Z) with no
+The audio journal shows `capture profile restore failed; retrying` every second or so since
+04:27:34Z (3099 lines by 05:27:17Z, 4003 by 05:45:18Z, 6133 by 06:24:42Z, 8676 by 07:09:09Z,
+still ongoing), and `stream linked to the speaker sink` at 04:27:34Z.
+Capture sessions in this boot still logged `capture listener disconnected; restoring playback
+profile` every 11 minutes or so (04:38:35Z through 06:07:14Z) with no
 profile switch, because the installed bridge predates the fixes. The installed bridge
 (`~/.local/bin/gbt-audio`, Dec 31 16:50) is older than `packaging/gbt-audio.sh` (latest
 d6395ec at 06:35:07Z: ad545d7's bounded restore plus clearing the bound at capture-session

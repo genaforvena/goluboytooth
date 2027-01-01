@@ -69,25 +69,25 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
   the process: see the check recipe in the README's State paragraph.
-  Last check 2027-01-01 05:27Z: the speaker was connected. The hub rebooted at 2027-01-01
+  Last check 2027-01-01 07:09Z: the speaker was connected. The hub rebooted at 2027-01-01
   03:29:33Z (the previous boot ended 2027-01-01 00:38:16Z). The connect loop logged `speaker:
   UNKNOWN (unreachable)` at 03:29:47Z, `connected` at 03:41:47Z, `UNKNOWN (unreachable)` at
-  04:27:27Z and `connected` at 04:27:33Z. `link-status` rewritten 05:27:14Z `connected`;
-  `stream-status` written 05:27:17Z with `link:"connected"`, `link_fresh:true`,
+  04:27:27Z and `connected` at 04:27:33Z. `link-status` rewritten 07:09:06Z `connected`;
+  `stream-status` written 07:09:09Z with `link:"connected"`, `link_fresh:true`,
   `speaker_sink:"17585"`, `stream_sink:"17585"`, `linked:true`, `flowing:true`, `volume:40`,
   `error:null`, `card_profile:"headset-head-unit-cvsd"`, `a2dp_sink_available:false`,
   `capture_flowing:false`; both units active since 03:29:47Z with NRestarts=0 (connect loop
   MainPID 1697, audio MainPID 1701); `wireplumber.service` active (MainPID 1705 since
   03:29:47Z); `netaudio` (pid 158917) listening on 0.0.0.0:47990; default sink unchanged
   (S/PDIF); speaker paired, bonded and `Connected: yes` in all 4 samples 5 s apart over
-  05:26:40Z–05:26:55Z; the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream
+  07:08:12Z–07:08:32Z; the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream
   playing to it; persisted volume 40. The card lists `off`, `audio-gateway`,
   `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc` (no `a2dp-sink`),
   is on `headset-head-unit-cvsd`, and its sink is 1-channel 8 kHz HFP. The audio journal shows
   `speaker sink lost; waiting for it to return` at 04:27:21Z, `capture profile restore failed;
   profile unreadable, not retrying` at 04:27:26Z, `capture profile restore failed; retrying`
-  every second or so since 04:27:34Z (3099 lines by 05:27:17Z, still ongoing) and `stream
-  linked to the speaker sink` at 04:27:34Z.
+  every second or so since 04:27:34Z (3099 lines by 05:27:17Z, 8676 by 07:09:09Z, still
+  ongoing) and `stream linked to the speaker sink` at 04:27:34Z.
   Earlier check: at 2026-12-31 08:21Z the speaker was connected. The hub rebooted at
   2026-12-31 07:58:13Z (the previous boot ended 2026-12-27 18:07:56Z); after the WirePlumber
   drop-in (`with-logind = false`, see Hub below) was installed and `wireplumber.service`
