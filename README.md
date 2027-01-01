@@ -29,7 +29,7 @@ registered the endpoints at 08:17:31Z and the connect loop reported `connected` 
 `volume:40`, `card_profile:"a2dp-sink"`, `a2dp_sink_available:true`, and the default sink is
 unchanged (S/PDIF). That fix did not prevent A2DP loss on the next boot: with the drop-in
 already installed, the 2027-01-01 03:29:33Z boot still logged `a2dp-sink profile connect
-failed ... Protocol not available` at 03:29:47Z, 4 s before WirePlumber registered 19 endpoints
+failed ... Protocol not available` at 03:29:47Z, 1 s before WirePlumber registered 19 endpoints
 at 03:29:48Z, and the card has listed no `a2dp-sink` profile since, so the stream plays over HFP
 (`headset-head-unit-cvsd`) and row 2.7 stays `owner`. Before that failure it was connected from 2026-12-25 14:14:49Z until
 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24 14:51:48Z to 2026-12-25

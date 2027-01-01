@@ -143,11 +143,11 @@ not start or restart anything. `AutoEnable=true` is already set in `/etc/bluetoo
 
 The drop-in is required on this headless hub. Observed 2026-12-31: after the reboot at 07:58:13Z
 logind reported the seat state `lingering`, so WirePlumber 0.4 never created its BlueZ monitor
-(zero `Endpoint registered` lines in `bluetoothd`, vs 20 at the previous boot), and BlueZ logged
+(zero `Endpoint registered` lines in `bluetoothd`, vs 19 at the previous boot), and BlueZ logged
 `a2dp-sink profile connect failed ... Protocol not available` and the same for `a2dp-source`
 every 5 s while the connect loop honestly reported `UNKNOWN (unreachable)`. After installing the
 drop-in and running `systemctl --user restart wireplumber.service`, `bluetoothd` registered all
-20 endpoints, the connect loop logged `speaker: connected` 6 s later, and `stream-status` showed
+19 endpoints, the connect loop logged `speaker: connected` 6 s later, and `stream-status` showed
 `link:"connected"`, `linked:true`, `flowing:true`, `volume:40`, `card_profile:"a2dp-sink"`,
 `a2dp_sink_available:true` with the default sink unchanged. `install-hub.sh` installs the file
 but does not restart WirePlumber; after installing or updating it run
