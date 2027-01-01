@@ -59,6 +59,7 @@ cap_just_started=0
 switched_profile=0
 blind_restore_done=0
 a2dp_restore_done=0
+a2dp_last_avail=""
 blind_capture_profile_attempts=0
 st_capture_device=""
 st_capture_flowing=0
@@ -299,19 +300,22 @@ restore_playback_profile() {
   # cannot succeed. Try at most once until A2DP becomes available again or a capture
   # session ends, instead of calling pactl and logging the same failure every tick.
   a2dp_unavailable=0
-  if [ "$(card_a2dp_available)" = "no" ]; then
-    a2dp_unavailable=1
-    [ "$a2dp_restore_done" = 1 ] && return 0
-    a2dp_restore_done=1
-  else
+  avail=$(card_a2dp_available)
+  if [ "$avail" != "$a2dp_last_avail" ]; then
+    # A2DP availability changed (or became observable); allow one fresh restore.
     a2dp_restore_done=0
+    a2dp_last_avail=$avail
   fi
+  if [ "$avail" = "no" ]; then
+    a2dp_unavailable=1
+  fi
+  # A claimed success is bounded until the card actually changes profile, availability
+  # changes, or a capture session ends; a failed call still retries every tick.
+  [ "$a2dp_restore_done" = 1 ] && return 0
+  [ "$a2dp_unavailable" = 1 ] && a2dp_restore_done=1
   if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
     switched_profile=0
-    # A success when the card listed no a2dp-sink is not evidence the profile now exists
-    # (pactl can accept the call while the card stays HFP-only); keep the bound, reset
-    # only when the card actually offers A2DP or a capture session ends.
-    [ "$a2dp_unavailable" = 1 ] || a2dp_restore_done=0
+    a2dp_restore_done=1
     echo "audio: capture profile restored to $playback_profile"
     return 0
   fi

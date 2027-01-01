@@ -15,9 +15,10 @@
 1. **Bose as Mishe's mouth and ears** — Mishe's `speaker` role speaks and acknowledges through
    the hub, and the bridge owns a usable Bose capture path that keeps the speaker playable and
    publishes its capture state (rows 4.1–4.5 verified by tests: the capture profile restore is
-   bounded when the card lists no `a2dp-sink` or a lying `pactl` accepts it while the card
-   stays HFP-only; fake-harness tests cover retry after failed blind re-select, a second
-   unreadable reset and the lying success).
+   bounded when the card lists no `a2dp-sink` or a lying `pactl` claims success while the
+   card stays on capture, even if `a2dp-sink` is listed `available: yes`; fake-harness tests
+   cover retry after failed blind re-select, a second unreadable reset and both lying
+   successes).
    Live HFP speech on this host carried room audio on 2026-12-21 with `headset-head-unit-cvsd` (the
    default); `headset-head-unit-msbc` delivered comfort noise instead, not room speech.
 2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including
