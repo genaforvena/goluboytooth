@@ -297,7 +297,9 @@ card is readable on the capture profile but lists no `a2dp-sink` profile at all 
 link), the restore cannot succeed: the bridge tries once per unavailable period instead of
 calling `pactl` every tick, logs `audio: capture profile restore failed; a2dp-sink unavailable,
 not retrying`, and resets that budget when A2DP becomes available again or a capture session
-ends. A
+ends. A `pactl` success while the card still lists no `a2dp-sink` (the card stays HFP-only) does
+not reset that budget either; it is treated as an unverified success so the restore still runs
+at most once until A2DP is offered again or a capture session ends. A
 normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,

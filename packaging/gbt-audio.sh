@@ -308,7 +308,10 @@ restore_playback_profile() {
   fi
   if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
     switched_profile=0
-    a2dp_restore_done=0
+    # A success when the card listed no a2dp-sink is not evidence the profile now exists
+    # (pactl can accept the call while the card stays HFP-only); keep the bound, reset
+    # only when the card actually offers A2DP or a capture session ends.
+    [ "$a2dp_unavailable" = 1 ] || a2dp_restore_done=0
     echo "audio: capture profile restored to $playback_profile"
     return 0
   fi

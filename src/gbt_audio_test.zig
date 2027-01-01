@@ -46,7 +46,7 @@ const fake_pactl =
     \\  set-card-profile)
     \\    # pactl entity names are case-sensitive: a lower-case name fails.
     \\    [ "$2" = bluez_card.AA_BB_CC_DD_EE_FF ] || exit 1
-    \\    if [ "${FAKE_HFP_ONLY:-0}" = 1 ] && [ "$3" = a2dp-sink ]; then exit 1; fi
+    \\    if [ "${FAKE_HFP_ONLY:-0}" = 1 ] && [ "$3" = a2dp-sink ] && [ "${FAKE_HFP_LIE_SUCCESS:-0}" != 1 ]; then exit 1; fi
     \\    if [ -n "${FAKE_FAIL_PROFILE_FILE:-}" ] && [ -f "$FAKE_FAIL_PROFILE_FILE" ]; then
     \\      rm -f "$FAKE_FAIL_PROFILE_FILE"
     \\      exit 1
@@ -340,6 +340,7 @@ const Options = struct {
     card_truncated: bool = false,
     card_other_active: bool = false,
     hfp_only: bool = false,
+    hfp_lie_success: bool = false,
     mid_close: bool = false,
     pw_record_stubborn: bool = false,
     pw_record_ignore_term: bool = false,
@@ -472,6 +473,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     try env.put("FAKE_CARD_TRUNCATED", if (opts.card_truncated) "1" else "0");
     try env.put("FAKE_CARD_OTHER_ACTIVE", if (opts.card_other_active) "1" else "0");
     try env.put("FAKE_HFP_ONLY", if (opts.hfp_only) "1" else "0");
+    try env.put("FAKE_HFP_LIE_SUCCESS", if (opts.hfp_lie_success) "1" else "0");
     if (opts.restart_change) |text| {
         try env.put("FAKE_RESTART_VOLUME", text);
         try env.put("FAKE_RESTART_COUNT", restart_count);
@@ -1850,4 +1852,22 @@ test "capture restore does not retry every tick when a2dp-sink is unavailable" {
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
     try std.testing.expect(std.mem.count(u8, f.out, "capture profile restore failed; retrying") <= 1);
     try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restore failed; a2dp-sink unavailable, not retrying"));
+}
+
+test "capture restore does not retry every tick when a lying pactl accepts a2dp-sink" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // The card stays HFP-only while fake pactl exits 0 on set-card-profile a2dp-sink.
+    // A bogus success is not A2DP becoming available, so the restore stays bounded: one
+    // call per unavailable period, not one per verify tick.
+    const f = try runBridge(arena, .{
+        .hfp_only = true,
+        .hfp_lie_success = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 8,
+    });
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restored to a2dp-sink"));
 }
