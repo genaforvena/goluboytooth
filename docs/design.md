@@ -14,10 +14,10 @@
 
 1. **Bose as Mishe's mouth and ears** — Mishe's `speaker` role speaks and acknowledges through
    the hub, and the bridge owns a usable Bose capture path that keeps the speaker playable and
-   publishes its capture state (rows 4.1–4.5: row 4.5 landed awaiting breaker verification of
-   the restore bound, which is now cleared when a capture session starts and when its waiter is
-   reaped after an early close; fake-harness tests cover retry after failed blind re-select, a
-   second unreadable reset, both lying successes and early close after a startup restore).
+   publishes its capture state (rows 4.1–4.5 verified; the restore bound is cleared when a
+   capture session starts and when its waiter is reaped after an early close; fake-harness
+   tests cover retry after failed blind re-select, a second unreadable reset, both lying
+   successes and early close after a startup restore).
    Live HFP speech on this host carried room audio on 2026-12-21 with `headset-head-unit-cvsd` (the
    default); `headset-head-unit-msbc` delivered comfort noise instead, not room speech.
 2. **Any Wi-Fi computer plays to the speaker** — no Bluetooth setup on the sender, including

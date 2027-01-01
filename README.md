@@ -62,9 +62,9 @@ sessions ran 20:58:45Z–20:58:50Z and 20:58:52Z–20:59:57Z; the two pairs at 2
 and 20:47:47Z–20:48:45Z came from an accidental manual `packaging/gbt-audio.sh` start during a
 docs check. Earlier sessions are in git history. For the current state read `card_profile`,
 `capture_flowing` and `link` in `stream-status`. **Milestone 1** is the Bose as both
-Mishe's mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `landed` (the restore
-bound is cleared at capture-session start and early-close reap; awaiting breaker verification),
-while the capture path is proven by no-radio tests; live HFP speech on this host was heard on
+Mishe's mouth and ears: row 4.5 in [Acceptance](docs/acceptance.md) is `verified` (the restore
+bound is cleared at capture-session start and early-close reap), while the capture path is
+proven by no-radio tests; live HFP speech on this host was heard on
 2026-12-21 through `headset-head-unit-cvsd` (capture RMS
 42–675 quiet, listener RMS 50–1000, zero-crossing count 1100–2700, Russian speech transcribed),
 while `headset-head-unit-msbc` delivered comfort noise (capture RMS 12–38, nonzero share 97–98%,
