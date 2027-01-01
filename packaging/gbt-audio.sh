@@ -58,6 +58,7 @@ cap_started=0
 cap_just_started=0
 switched_profile=0
 blind_restore_done=0
+a2dp_restore_done=0
 blind_capture_profile_attempts=0
 st_capture_device=""
 st_capture_flowing=0
@@ -294,12 +295,28 @@ restore_playback_profile() {
     switched_profile=0
     return 0
   fi
+  # When the card lists no a2dp-sink profile at all (the link is HFP-only), the restore
+  # cannot succeed. Try at most once until A2DP becomes available again or a capture
+  # session ends, instead of calling pactl and logging the same failure every tick.
+  a2dp_unavailable=0
+  if [ "$(card_a2dp_available)" = "no" ]; then
+    a2dp_unavailable=1
+    [ "$a2dp_restore_done" = 1 ] && return 0
+    a2dp_restore_done=1
+  else
+    a2dp_restore_done=0
+  fi
   if pactl set-card-profile "$card" "$playback_profile" 2>/dev/null; then
     switched_profile=0
+    a2dp_restore_done=0
     echo "audio: capture profile restored to $playback_profile"
     return 0
   fi
-  echo "audio: capture profile restore failed; retrying"
+  if [ "$a2dp_unavailable" = 1 ]; then
+    echo "audio: capture profile restore failed; a2dp-sink unavailable, not retrying"
+  else
+    echo "audio: capture profile restore failed; retrying"
+  fi
   return 1
 }
 
@@ -564,6 +581,7 @@ manage_capture() {
       cap_just_started=0
       cap_src_id=""
       blind_restore_done=0
+      a2dp_restore_done=0
       blind_capture_profile_attempts=0
       echo "audio: capture listener disconnected; restoring playback profile"
       rm -f "$capreq" "$capgo" "$capstop" "$caplevel" 2>/dev/null || true

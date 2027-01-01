@@ -1833,3 +1833,21 @@ test "capture re-selects profile on a second unreadable reset in one session" {
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expect(std.mem.find(u8, f.listener, "ROOMSPEECH") != null);
 }
+
+test "capture restore does not retry every tick when a2dp-sink is unavailable" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // Live 2027-01-01 04:27Z: the card is readable on headset-head-unit-cvsd and lists no
+    // a2dp-sink profile, so every verify tick tried a restore that cannot succeed and logged
+    // "retrying" about once a second. The unavailable restore is bounded to one attempt.
+    const f = try runBridge(arena, .{
+        .hfp_only = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 8,
+    });
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
+    try std.testing.expect(std.mem.count(u8, f.out, "capture profile restore failed; retrying") <= 1);
+    try std.testing.expectEqual(@as(usize, 1), std.mem.count(u8, f.out, "capture profile restore failed; a2dp-sink unavailable, not retrying"));
+}

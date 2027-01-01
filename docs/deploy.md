@@ -282,7 +282,12 @@ session ends (not every monitor tick), so a card stranded by `kill -9` is not le
 That budget resets only on a real capture-session end (the listener closing mid-capture); a
 FIFO waiter that exits because its reader closed before recording started does not reset it, so
 a listener reopening the FIFO against a missing card does not repeat profile calls or the
-journal line `audio: capture profile restore failed; profile unreadable, not retrying`. A
+journal line `audio: capture profile restore failed; profile unreadable, not retrying`. When the
+card is readable on the capture profile but lists no `a2dp-sink` profile at all (an HFP-only
+link), the restore cannot succeed: the bridge tries once per unavailable period instead of
+calling `pactl` every tick, logs `audio: capture profile restore failed; a2dp-sink unavailable,
+not retrying`, and resets that budget when A2DP becomes available again or a capture session
+ends. A
 normal bridge stop (TERM or INT) also stops the
 playback pipeline and capture waiter and restores `a2dp-sink` if a capture had switched the card.
 Read it on the hub with, for example,
