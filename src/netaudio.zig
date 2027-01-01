@@ -1475,7 +1475,8 @@ test "a link gap shorter than the buffer loses no audio" {
     const total_frames = gap_start_frame + gap_frames + 4800;
     var wire: [max_datagram]u8 = undefined;
     var chunk: [chunk_frames * channels * 2]u8 = undefined;
-    var heard: [12000 * chunk_frames * channels * 2]u8 = undefined;
+    // 10 chunks before + 100 chunks in the 1 s gap + 10 after = 120 chunks (57,600 frames).
+    var heard: [120 * chunk_frames * channels * 2]u8 = undefined;
     var heard_len: usize = 0;
     var seq: u64 = 0;
     while (seq < total_frames) {
@@ -1684,8 +1685,9 @@ test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in or
     // In-memory sink: everything the bridge drains lands here.
     var heard_list: std.ArrayList(u8) = .empty;
     defer heard_list.deinit(std.testing.allocator);
-    var sink_buf: [8 * 1024 * 1024]u8 = undefined;
-    var sink: Io.Writer = .fixed(&sink_buf);
+    const sink_buf = try std.testing.allocator.alloc(u8, 8 * 1024 * 1024);
+    defer std.testing.allocator.free(sink_buf);
+    var sink: Io.Writer = .fixed(sink_buf);
 
     var server = try UdpServer.bind(io, .{ .ip4 = .loopback(0) }, &sink, &link, Link.speakerUp);
     const addr = server.socket.address;
