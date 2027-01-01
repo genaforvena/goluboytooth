@@ -27,7 +27,11 @@ endpoints; BlueZ logged `a2dp-sink profile connect failed ... Protocol not avail
 registered the endpoints at 08:17:31Z and the connect loop reported `connected` at 08:17:37Z;
 `stream-status` at 08:17:47Z has `link:"connected"`, `linked:true`, `flowing:true`,
 `volume:40`, `card_profile:"a2dp-sink"`, `a2dp_sink_available:true`, and the default sink is
-unchanged (S/PDIF). Before that failure it was connected from 2026-12-25 14:14:49Z until
+unchanged (S/PDIF). That fix did not prevent A2DP loss on the next boot: with the drop-in
+already installed, the 2027-01-01 03:29:33Z boot still logged `a2dp-sink profile connect
+failed ... Protocol not available` at 03:29:47Z, 4 s before WirePlumber registered 19 endpoints
+at 03:29:48Z, and the card has listed no `a2dp-sink` profile since, so the stream plays over HFP
+(`headset-head-unit-cvsd`) and row 2.7 stays `owner`. Before that failure it was connected from 2026-12-25 14:14:49Z until
 21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24 14:51:48Z to 2026-12-25
 14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z until 16:41:13Z (22 s). The
 08:11Z snapshot taken before the fix showed `Connected: no` in all 8 samples 5 s apart over
@@ -144,8 +148,15 @@ stream playing to it; persisted volume 40. The card's listed profiles are `off`,
 (no `a2dp-sink`, so `a2dp_sink_available:false`), and the sink is 1-channel 8 kHz HFP.
 The audio journal shows `speaker sink lost; waiting for it to return` at 04:27:21Z, `capture
 profile restore failed; profile unreadable, not retrying` at 04:27:26Z, `capture profile
-restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:27:17Z, still
-ongoing), and `stream linked to the speaker sink` at 04:27:34Z. Earlier live check: at
+restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:27:17Z, 4003 by
+05:45:18Z, still ongoing), and `stream linked to the speaker sink` at 04:27:34Z. The installed
+bridge (`~/.local/bin/gbt-audio`, Dec 31 16:51) is older than `packaging/gbt-audio.sh` at
+7a0adf0, which bounds that retry when `a2dp-sink` is unavailable; the fixed script starts only
+after `tools/install-hub.sh` and a `goluboytooth-audio.service` restart (see
+[Deploying](docs/deploy.md#hub-mesh-home)). A capture listener was attached 05:34Z–05:45:05Z
+(`capture_flowing:true`, `capture_rms:0`, `capture_nonzero_share:0`, then `capture listener
+disconnected; restoring playback profile`), and `stream-status` at 05:45:52Z was back to
+`capture_flowing:false` with `linked:true`, `flowing:true`. Earlier live check: at
 2026-12-31 08:21Z the speaker was connected: `link-status` rewritten 08:21:27Z `connected`;
 `stream-status` written 08:21:29Z with `link:"connected"`, `speaker_sink:"2869"`,
 `stream_sink:"2869"`, `linked:true`, `flowing:true`, `volume:40`, `error:null`,

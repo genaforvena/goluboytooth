@@ -153,6 +153,16 @@ drop-in and running `systemctl --user restart wireplumber.service`, `bluetoothd`
 but does not restart WirePlumber; after installing or updating it run
 `systemctl --user restart wireplumber.service` (or reboot).
 
+The drop-in is not enough on every boot. Observed 2027-01-01: the drop-in was already installed
+when the hub booted at 03:29:33Z, yet `bluetoothd` still logged `a2dp-sink profile connect
+failed ... Protocol not available` (and the same for `a2dp-source`) at 03:29:47Z; WirePlumber
+registered its 19 endpoints at 03:29:48Z, but the card has listed only `off`,
+`audio-gateway`, `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc`
+since, with no `a2dp-sink`, so `a2dp_sink_available:false` and playback runs over HFP
+(`headset-head-unit-cvsd`, 1-channel 8 kHz). The speaker connects over HFP, so the link comes
+up but A2DP does not; the cause of the lost `a2dp-sink` profile is open and row 2.7 stays
+`owner`.
+
 `gbt-audio --help` prints
 `usage: gbt-audio (takes no arguments; runs the hub audio bridge)` and exits 3 before touching
 PipeWire, the capture FIFO or the status files, so a probe cannot start a second bridge beside
@@ -612,7 +622,9 @@ receiver was already bound, or after 5 seconds when no receiver is listening).
    connected and sound resumes with no action on any computer. If `bluetoothd` logs
    `profile connect failed ... Protocol not available` every 5 s with zero `Endpoint registered`
    lines, the WirePlumber drop-in is missing or was not loaded (see Hub above): install it and
-   restart `wireplumber.service`.
+   restart `wireplumber.service`. If `Endpoint registered` lines appear but the card still has no
+   `a2dp-sink` profile (`a2dp_sink_available:false` in `stream-status`), the drop-in was loaded
+   and A2DP was still lost; that is the open 2027-01-01 finding, not a missing drop-in.
 5. Bluetooth daemon restart (row 2.8): `sudo systemctl restart bluetooth.service` (the unit is
    `bluetooth.service`; `bluetoothd.service` does not exist); the loop must reconnect
    within 60 seconds and sound must resume. If the journal shows `adapter_off` and stays there,
