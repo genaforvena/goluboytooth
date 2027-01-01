@@ -7,23 +7,33 @@ whichever computer happened to pair with them last. One always-on box holds the 
 computers reach the devices over the network. Every connection is disposable: anything may be
 killed, reset or switched off, and the system comes back without a human.
 
-**State:** the speaker is connected as of 2026-12-31 08:17Z, after the hub rebooted at
-2026-12-31 07:58:13Z (the previous boot ended 2026-12-27 18:07:56Z). Both user units came
-back active at 07:58:28Z, but the speaker stayed unconnected for 19 minutes: after the
-headless boot logind reported the seat state `lingering`, so WirePlumber 0.4 never started
-its BlueZ monitor and registered no A2DP endpoints; BlueZ logged `a2dp-sink profile connect
-failed ... Protocol not available` every 5 s. Installing the WirePlumber drop-in
-`bluez_monitor.properties["with-logind"] = false` (`tools/install-hub.sh` installs it; apply
-with `systemctl --user restart wireplumber.service`) registered the endpoints at 08:17:31Z
-and the connect loop reported `connected` at 08:17:37Z; `stream-status` at 08:17:47Z has
-`link:"connected"`, `linked:true`, `flowing:true`, `volume:40`, `card_profile:"a2dp-sink"`,
-`a2dp_sink_available:true`, and the default sink is unchanged (S/PDIF). Before that failure
-it was connected from 2026-12-25 14:14:49Z until 21:10:08Z, after a 23h22m gap (unreachable
-from 2026-12-24 14:51:48Z to 2026-12-25 14:14:19Z), and briefly reconnected on 2026-12-26
-from 16:40:51Z until 16:41:13Z (22 s). The 08:11Z snapshot taken before the fix showed
-`Connected: no` in all 8 samples 5 s apart over 08:10:57Z–08:11:32Z with 0 `MediaTransport1`
-objects, 159 `Protocol not available` lines for `a2dp-sink` and 159 for `a2dp-source`, and no
-bluez sink; the full pre-fix snapshot is in git history.
+**State:** the speaker is connected as of 2027-01-01 05:27Z, after the hub rebooted at
+2027-01-01 03:29:33Z (the previous boot ended 2027-01-01 00:38:16Z). The connect loop logged
+`speaker: UNKNOWN (unreachable)` at 03:29:47Z, `connected` at 03:41:47Z, `UNKNOWN
+(unreachable)` at 04:27:27Z and `connected` again at 04:27:33Z. The card is currently on
+`headset-head-unit-cvsd` with `a2dp_sink_available:false` (no `a2dp-sink` profile listed), so
+the stream plays over HFP; `gbt-audio` has logged `capture profile restore failed; retrying`
+about once a second since 04:27:34Z (3099 lines by 05:27:17Z). Both user units are active
+since 03:29:47Z with NRestarts=0 (connect loop MainPID 1697, audio MainPID 1701,
+wireplumber MainPID 1705). In the previous boot (2026-12-31 07:58:17Z to 2027-01-01
+00:38:16Z) the speaker was connected as of 2026-12-31 08:17Z, after the hub rebooted at
+2026-12-31 07:58:13Z (the boot before that ended 2026-12-27 18:07:56Z). Both user units came
+back active at 07:58:28Z, but the speaker stayed
+unconnected for 19 minutes: after the headless boot logind reported the seat state
+`lingering`, so WirePlumber 0.4 never started its BlueZ monitor and registered no A2DP
+endpoints; BlueZ logged `a2dp-sink profile connect failed ... Protocol not available` every
+5 s. Installing the WirePlumber drop-in `bluez_monitor.properties["with-logind"] = false`
+(`tools/install-hub.sh` installs it; apply with `systemctl --user restart wireplumber.service`)
+registered the endpoints at 08:17:31Z and the connect loop reported `connected` at 08:17:37Z;
+`stream-status` at 08:17:47Z has `link:"connected"`, `linked:true`, `flowing:true`,
+`volume:40`, `card_profile:"a2dp-sink"`, `a2dp_sink_available:true`, and the default sink is
+unchanged (S/PDIF). Before that failure it was connected from 2026-12-25 14:14:49Z until
+21:10:08Z, after a 23h22m gap (unreachable from 2026-12-24 14:51:48Z to 2026-12-25
+14:14:19Z), and briefly reconnected on 2026-12-26 from 16:40:51Z until 16:41:13Z (22 s). The
+08:11Z snapshot taken before the fix showed `Connected: no` in all 8 samples 5 s apart over
+08:10:57Z–08:11:32Z with 0 `MediaTransport1` objects, 159 `Protocol not available` lines
+for `a2dp-sink` and 159 for `a2dp-source`, and no bluez sink; the full pre-fix snapshot is in
+git history.
 
 
 The Bose is Mishe's voice in the house
@@ -118,22 +128,35 @@ when the unit is active and the status files are fresh; with no speaker sink the
 empty because the bridge has not seen a sink since it started, or still bound because the receiver was
 started before the sink was lost, in which case it answers NOT-READY), `pactl get-default-sink`
 (unchanged) and `bluetoothctl info "$ADDR"` where `ADDR` is `.speaker.address` of
-`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2026-12-31 08:21Z the speaker was
-connected: `link-status` rewritten 08:21:27Z `connected`; `stream-status` written 08:21:29Z
-with `link:"connected"`, `link_fresh:true`, `speaker_sink:"2869"`, `stream_sink:"2869"`,
-`linked:true`, `flowing:true`, `volume:40`, `error:null`, `card_profile:"a2dp-sink"`,
-`a2dp_sink_available:true`, `capture_flowing:false`; both user units active since the
-07:58:13Z boot with NRestarts=0 (connect loop `goluboytooth.service` MainPID 1768, audio
-`goluboytooth-audio.service` MainPID 1772, both since 07:58:28Z) and `wireplumber.service`
-active (MainPID 118382 since 08:18:39Z, restarted after the drop-in was installed);
-`ss -lunp | grep ':47990'` shows `netaudio` listening on 0.0.0.0:47990; default sink
-unchanged (the S/PDIF output); `bluetoothctl info` showed the speaker paired and bonded,
-`Connected: yes` in all 4 samples 5 s apart over 08:21:29Z–08:21:49Z; `wpctl status` shows
-the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream playing to it;
-persisted volume 40. The journal shows `speaker: connected` at 08:17:37Z and
-`audio: stream linked to the speaker sink` at 08:17:38Z and again at 08:18:42Z after one
-`audio: playback stopped; retrying` at 08:18:39Z (three `stream node 65 error: no target
-node available` lines as `wireplumber.service` was restarted at 08:18:39Z). Earlier live
+`~/.config/goluboytooth/devices.json` (`Connected: yes`). At 2027-01-01 05:27Z the speaker was
+connected: `link-status` rewritten 05:27:14Z `connected`; `stream-status` written 05:27:17Z
+with `link:"connected"`, `link_fresh:true`, `speaker_sink:"17585"`, `stream_sink:"17585"`,
+`linked:true`, `flowing:true`, `volume:40`, `error:null`, `card_profile:"headset-head-unit-cvsd"`,
+`a2dp_sink_available:false`, `capture_flowing:false`; both user units active since the
+03:29:33Z boot with NRestarts=0 (connect loop `goluboytooth.service` MainPID 1697, audio
+`goluboytooth-audio.service` MainPID 1701, both since 03:29:47Z) and `wireplumber.service`
+active (MainPID 1705 since 03:29:47Z); `ss -lunp | grep ':47990'` shows `netaudio` (pid 158917)
+listening on 0.0.0.0:47990; default sink unchanged (the S/PDIF output); `bluetoothctl info`
+showed the speaker paired, bonded and `Connected: yes` in all 4 samples 5 s apart over
+05:26:40Z–05:26:55Z; the `Bose Revolve SoundLink` bluez5 sink is at volume 0.40 with the
+stream playing to it; persisted volume 40. The card's listed profiles are `off`,
+`audio-gateway`, `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc`
+(no `a2dp-sink`, so `a2dp_sink_available:false`), and the sink is 1-channel 8 kHz HFP.
+The audio journal shows `speaker sink lost; waiting for it to return` at 04:27:21Z, `capture
+profile restore failed; profile unreadable, not retrying` at 04:27:26Z, `capture profile
+restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:27:17Z, still
+ongoing), and `stream linked to the speaker sink` at 04:27:34Z. Earlier live check: at
+2026-12-31 08:21Z the speaker was connected: `link-status` rewritten 08:21:27Z `connected`;
+`stream-status` written 08:21:29Z with `link:"connected"`, `speaker_sink:"2869"`,
+`stream_sink:"2869"`, `linked:true`, `flowing:true`, `volume:40`, `error:null`,
+`card_profile:"a2dp-sink"`, `a2dp_sink_available:true`; both user units active since the
+07:58:13Z boot with NRestarts=0 (MainPID 1768 and 1772) and `wireplumber.service` active
+(MainPID 118382); `netaudio` listening on 0.0.0.0:47990; default sink unchanged (S/PDIF);
+`bluetoothctl info` showed the speaker paired and bonded, `Connected: yes` in all 4 samples 5 s
+apart over 08:21:29Z–08:21:49Z; persisted volume 40. The journal shows `speaker: connected` at
+08:17:37Z and `audio: stream linked to the speaker sink` at 08:17:38Z and again at 08:18:42Z
+after one `audio: playback stopped; retrying` at 08:18:39Z (three `stream node 65 error: no
+target node available` lines as `wireplumber.service` was restarted at 08:18:39Z). Earlier live
 check: at 2026-12-31 08:11Z, before the WirePlumber drop-in was installed, the speaker was
 not connected: `link-status` rewritten 08:11:35Z `not-connected`, `stream-status` written
 08:11:36Z with `link:"not-connected"`, `linked:false`, `flowing:false`, `volume:null`,

@@ -68,23 +68,42 @@ never see Bluetooth. Nothing here changes the hub's default audio output.
   object tree twice. It ran
   against a fake BlueZ in tests and, since 2026-12-17 04:33Z, against the real
   speaker on the hub. Its status is only the last pass, so a check also needs the file's age and
-  the process: see the check recipe in the README's State paragraph. Last check 2026-12-31
-  08:21Z: the speaker was connected. The hub rebooted at 2026-12-31 07:58:13Z (the previous
-  boot ended 2026-12-27 18:07:56Z); after the WirePlumber drop-in (`with-logind = false`,
-  see Hub below) was installed and `wireplumber.service` restarted, the connect loop logged
-  `speaker: connected` at 08:17:37Z. `link-status` rewritten 08:21:27Z `connected`;
-  `stream-status` written 08:21:29Z with `link:"connected"`, `speaker_sink:"2869"`,
-  `stream_sink:"2869"`, `linked:true`, `flowing:true`, `volume:40`, `error:null`,
-  `card_profile:"a2dp-sink"`, `a2dp_sink_available:true`, `capture_flowing:false`; both
-  units active since 07:58:28Z with NRestarts=0 (connect loop MainPID 1768, audio MainPID
-  1772); `wireplumber.service` active (MainPID 118382 since 08:18:39Z); `netaudio` listening
-  on 0.0.0.0:47990; default sink unchanged (S/PDIF); speaker paired and bonded with
-  `Connected: yes` in all 4 samples 5 s apart over 08:21:29Z–08:21:49Z; `wpctl status`
-  shows the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream playing to
-  it; persisted volume 40. The audio journal shows one `audio: playback stopped; retrying`
-  at 08:18:39Z (three `stream node 65 error: no target node available` lines while
-  `wireplumber.service` was restarted) and `audio: stream linked to the speaker sink` again
-  at 08:18:42Z.
+  the process: see the check recipe in the README's State paragraph.
+  Last check 2027-01-01 05:27Z: the speaker was connected. The hub rebooted at 2027-01-01
+  03:29:33Z (the previous boot ended 2027-01-01 00:38:16Z). The connect loop logged `speaker:
+  UNKNOWN (unreachable)` at 03:29:47Z, `connected` at 03:41:47Z, `UNKNOWN (unreachable)` at
+  04:27:27Z and `connected` at 04:27:33Z. `link-status` rewritten 05:27:14Z `connected`;
+  `stream-status` written 05:27:17Z with `link:"connected"`, `link_fresh:true`,
+  `speaker_sink:"17585"`, `stream_sink:"17585"`, `linked:true`, `flowing:true`, `volume:40`,
+  `error:null`, `card_profile:"headset-head-unit-cvsd"`, `a2dp_sink_available:false`,
+  `capture_flowing:false`; both units active since 03:29:47Z with NRestarts=0 (connect loop
+  MainPID 1697, audio MainPID 1701); `wireplumber.service` active (MainPID 1705 since
+  03:29:47Z); `netaudio` (pid 158917) listening on 0.0.0.0:47990; default sink unchanged
+  (S/PDIF); speaker paired, bonded and `Connected: yes` in all 4 samples 5 s apart over
+  05:26:40Z–05:26:55Z; the `Bose Revolve SoundLink` bluez5 sink at volume 0.40 with the stream
+  playing to it; persisted volume 40. The card lists `off`, `audio-gateway`,
+  `headset-head-unit`, `headset-head-unit-cvsd` and `headset-head-unit-msbc` (no `a2dp-sink`),
+  is on `headset-head-unit-cvsd`, and its sink is 1-channel 8 kHz HFP. The audio journal shows
+  `speaker sink lost; waiting for it to return` at 04:27:21Z, `capture profile restore failed;
+  profile unreadable, not retrying` at 04:27:26Z, `capture profile restore failed; retrying`
+  every second or so since 04:27:34Z (3099 lines by 05:27:17Z, still ongoing) and `stream
+  linked to the speaker sink` at 04:27:34Z.
+  Earlier check: at 2026-12-31 08:21Z the speaker was connected. The hub rebooted at
+  2026-12-31 07:58:13Z (the previous boot ended 2026-12-27 18:07:56Z); after the WirePlumber
+  drop-in (`with-logind = false`, see Hub below) was installed and `wireplumber.service`
+  restarted, the connect loop logged `speaker: connected` at 08:17:37Z. `link-status`
+  rewritten 08:21:27Z `connected`; `stream-status` written 08:21:29Z with
+  `link:"connected"`, `speaker_sink:"2869"`, `stream_sink:"2869"`, `linked:true`,
+  `flowing:true`, `volume:40`, `error:null`, `card_profile:"a2dp-sink"`,
+  `a2dp_sink_available:true`, `capture_flowing:false`; both units active since 07:58:28Z with
+  NRestarts=0 (connect loop MainPID 1768, audio MainPID 1772); `wireplumber.service` active
+  (MainPID 118382 since 08:18:39Z); `netaudio` listening on 0.0.0.0:47990; default sink
+  unchanged (S/PDIF); speaker paired and bonded with `Connected: yes` in all 4 samples 5 s
+  apart over 08:21:29Z–08:21:49Z; `wpctl status` shows the `Bose Revolve SoundLink` bluez5
+  sink at volume 0.40 with the stream playing to it; persisted volume 40. The audio journal
+  shows one `audio: playback stopped; retrying` at 08:18:39Z (three `stream node 65 error: no
+  target node available` lines while `wireplumber.service` was restarted) and `audio: stream
+  linked to the speaker sink` again at 08:18:42Z.
   Earlier check: at 2026-12-31 08:11Z, before the WirePlumber drop-in was installed, the
   speaker was NOT connected — `bluetoothd` logged `a2dp-sink profile connect failed ...
   Protocol not available` every 5 s with zero `Endpoint registered` lines, `Connected: no`
