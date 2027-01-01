@@ -441,6 +441,10 @@ const World = struct {
     /// Bus connections accepted. Tests wait a bounded time for the expected count so a
     /// loaded runner that cuts a client call short fails them instead of hanging forever.
     accepted: std.atomic.Value(u32) = std.atomic.Value(u32).init(0),
+    /// Set by the test to stop the fake bus deterministically: scripted delays return early
+    /// and the accept loop exits after one wake connection, so teardown never relies on
+    /// cancelling a task blocked in a syscall.
+    stop: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     fn objects(w: World, b: *dbus.Builder) !void {
         const all = try openArray(b);
@@ -546,13 +550,20 @@ test "a reply cut short at any byte is an error, never a claim" {
     for (0..b.len) |n| try std.testing.expectError(error.BadMessage, find(.{ .data = buf[0..n] }, speaker));
 }
 
-/// Drop the world lock, sleep, and take it back.
+/// Drop the world lock, sleep, and take it back. Sleeps in short slices so a stopped fake bus
+/// does not wait out a long scripted delay (up to a minute in the budget tests).
 fn sleepUnlocked(io: Io, w: *World, locked: *bool, ms: u32) !void {
     w.mutex.unlock(io);
     locked.* = false;
-    try io.sleep(.fromMilliseconds(ms), .awake);
+    var left = ms;
+    while (left > 0 and !w.stop.load(.acquire)) {
+        const slice = @min(left, 50);
+        try io.sleep(.fromMilliseconds(slice), .awake);
+        left -= slice;
+    }
     try w.mutex.lock(io);
     locked.* = true;
+    if (w.stop.load(.acquire)) return error.Stopped;
 }
 
 /// Serve one client: the login, then method calls until it hangs up.
@@ -683,11 +694,37 @@ fn serveStream(io: Io, stream: Io.net.Stream, w: *World) !void {
     }
 }
 
-/// Serve one client on the sequential fake bus.
-fn serve(io: Io, server: *Io.net.Server, w: *World) !void {
-    const stream = try server.accept(io);
+/// Serve one client on the sequential fake bus. Returns false once `stop` is set, closing the
+/// wake connection that unblocked accept so the server task exits without cancellation.
+fn serve(io: Io, server: *Io.net.Server, w: *World) !bool {
+    const stream = server.accept(io) catch |err| {
+        if (w.stop.load(.acquire)) return false;
+        return err;
+    };
+    if (w.stop.load(.acquire)) {
+        stream.close(io);
+        return false;
+    }
     _ = w.accepted.fetchAdd(1, .acquire);
-    try serveStream(io, stream, w);
+    serveStream(io, stream, w) catch |err| {
+        if (w.stop.load(.acquire)) return false;
+        return err;
+    };
+    return true;
+}
+
+/// Stop a fake-bus server deterministically: set its stop flag, connect once to wake accept,
+/// and wait for the server task to finish. Avoids cancelling a task blocked in accept/read/sleep,
+/// which occasionally hung the test runner.
+fn stopBus(io: Io, w: *World, path: []const u8, served: anytype) void {
+    if (!w.stop.swap(true, .acq_rel)) {
+        if (Io.net.UnixAddress.init(path)) |address| {
+            if (address.connect(io)) |stream| {
+                stream.close(io);
+            } else |_| {}
+        } else |_| {}
+    }
+    _ = served.await(io) catch {};
 }
 
 /// Wait a bounded time for the fake bus to accept `n` connections. Under load the client can
@@ -713,14 +750,15 @@ fn passAgainst(w: *World, clients: usize, connect_timeout_s: i64) !reconcile.Sta
     const address: Io.net.UnixAddress = try .init(path);
     var server = try address.listen(io, .{});
     defer server.deinit(io);
+    w.stop.store(false, .release);
 
     const S = struct {
         fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
-            for (0..n) |_| try serve(i, s, world);
+            for (0..n) |_| if (!try serve(i, s, world)) return;
         }
     };
     var served = try io.concurrent(S.all, .{ io, &server, w, clients });
-    defer served.cancel(io) catch {};
+    defer stopBus(io, w, path, &served);
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = connect_timeout_s };
@@ -804,7 +842,7 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
 
     const S = struct {
         fn forever(i: Io, s: *Io.net.Server, world: *World) !void {
-            while (true) try serve(i, s, world);
+            while (try serve(i, s, world)) {}
         }
     };
     var w: World = .{
@@ -815,7 +853,7 @@ test "a Connect timeout that leaves BlueZ stuck still connects within the budget
         .connect_delay_ms = 1500,
     };
     var served = try io.concurrent(S.forever, .{ io, &server, &w });
-    defer served.cancel(io) catch {};
+    defer stopBus(io, &w, path, &served);
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
@@ -910,7 +948,14 @@ test "a slow reset Disconnect still connects within the budget" {
             }
             fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
                 while (true) {
-                    const stream = try s.accept(i);
+                    const stream = s.accept(i) catch |err| {
+                        if (world.stop.load(.acquire)) return;
+                        return err;
+                    };
+                    if (world.stop.load(.acquire)) {
+                        stream.close(i);
+                        return;
+                    }
                     group.concurrent(i, one, .{ i, stream, world }) catch {
                         stream.close(i);
                         return error.ConcurrencyUnavailable;
@@ -926,16 +971,16 @@ test "a slow reset Disconnect still connects within the budget" {
         var group: Io.Group = .init;
         var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
         defer {
-            served.cancel(io) catch {};
-            group.cancel(io);
+            stopBus(io, &w, path, &served);
+            group.await(io) catch {};
         }
 
         var buf: [4096]u8 = undefined;
         var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
         var loop: Loop = .{ .b = &bluez };
         reconcile.run(&loop);
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
         try std.testing.expect(w.first_connect_at != null);
         try std.testing.expect(loop.reported_at != null);
         try std.testing.expect(w.link and w.audio);
@@ -1018,12 +1063,12 @@ test "slow InProgress and slow retry stay within the 30 second budget" {
 
         const S = struct {
             fn forever(i: Io, s: *Io.net.Server, world: *World) !void {
-                while (true) try serve(i, s, world);
+                while (try serve(i, s, world)) {}
             }
         };
         var w = c.world;
         var served = try io.concurrent(S.forever, .{ io, &server, &w });
-        defer served.cancel(io) catch {};
+        defer stopBus(io, &w, path, &served);
 
         var buf: [4096]u8 = undefined;
         var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = reconcile.connect_s };
@@ -1092,14 +1137,14 @@ test "an unseen-ended Connect timeout reconnects without a Disconnect" {
 
         const S = struct {
             fn forever(i: Io, s: *Io.net.Server, world: *World) !void {
-                while (true) try serve(i, s, world);
+                while (try serve(i, s, world)) {}
             }
         };
         var w = start;
         w.look_delay_ms = 100;
         w.connect_delay_ms = 500;
         var served = try io.concurrent(S.forever, .{ io, &server, &w });
-        defer served.cancel(io) catch {};
+        defer stopBus(io, &w, path, &served);
 
         var buf: [4096]u8 = undefined;
         var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
@@ -1132,12 +1177,12 @@ test "a slow InProgress reply still sends Disconnect" {
 
     const S = struct {
         fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
-            for (0..n) |_| try serve(i, s, world);
+            for (0..n) |_| if (!try serve(i, s, world)) return;
         }
     };
     var w: World = .{ .stuck = true, .look_delay_ms = 300, .inprogress_delay_ms = 900 };
     var served = try io.concurrent(S.all, .{ io, &server, &w, 2 });
-    defer served.cancel(io) catch {};
+    defer stopBus(io, &w, path, &served);
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = reconcile.connect_s };
@@ -1168,12 +1213,12 @@ test "a slow object tree reply plus a silent profile stays within the connect bu
 
     const S = struct {
         fn all(i: Io, s: *Io.net.Server, world: *World, n: usize) !void {
-            for (0..n) |_| try serve(i, s, world);
+            for (0..n) |_| if (!try serve(i, s, world)) return;
         }
     };
     var w: World = .{ .link = true, .profile_silent = true, .look_delay_ms = 1500 };
     var served = try io.concurrent(S.all, .{ io, &server, &w, 3 });
-    defer served.cancel(io) catch {};
+    defer stopBus(io, &w, path, &served);
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     const started = Io.Clock.Timestamp.now(io, .awake);
@@ -1241,7 +1286,14 @@ test "a reset Disconnect that eats the Connect deadline reports unreachable" {
         }
         fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
             while (true) {
-                const stream = try s.accept(i);
+                const stream = s.accept(i) catch |err| {
+                    if (world.stop.load(.acquire)) return;
+                    return err;
+                };
+                if (world.stop.load(.acquire)) {
+                    stream.close(i);
+                    return;
+                }
                 group.concurrent(i, one, .{ i, stream, world }) catch {
                     stream.close(i);
                     return error.ConcurrencyUnavailable;
@@ -1255,8 +1307,8 @@ test "a reset Disconnect that eats the Connect deadline reports unreachable" {
     var group: Io.Group = .init;
     var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
     defer {
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
     }
 
     var buf: [4096]u8 = undefined;
@@ -1313,7 +1365,14 @@ test "a retry landing just past the 2 s poll budget still reports connected in b
         }
         fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
             while (true) {
-                const stream = try s.accept(i);
+                const stream = s.accept(i) catch |err| {
+                    if (world.stop.load(.acquire)) return;
+                    return err;
+                };
+                if (world.stop.load(.acquire)) {
+                    stream.close(i);
+                    return;
+                }
                 group.concurrent(i, one, .{ i, stream, world }) catch {
                     stream.close(i);
                     return error.ConcurrencyUnavailable;
@@ -1331,16 +1390,16 @@ test "a retry landing just past the 2 s poll budget still reports connected in b
     var group: Io.Group = .init;
     var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
     defer {
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
     }
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     var loop: Loop = .{ .b = &bluez };
     reconcile.run(&loop);
-    served.cancel(io) catch {};
-    group.cancel(io);
+    stopBus(io, &w, path, &served);
+    group.await(io) catch {};
     try std.testing.expect(w.first_connect_at != null);
     try std.testing.expect(loop.reported_at != null);
     const elapsed_ms: i96 = @divTrunc(w.first_connect_at.?.durationTo(loop.reported_at.?).raw.nanoseconds, std.time.ns_per_ms);
@@ -1367,7 +1426,14 @@ test "a poll that expires without a link reports the observed link-down, not unk
         }
         fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
             while (true) {
-                const stream = try s.accept(i);
+                const stream = s.accept(i) catch |err| {
+                    if (world.stop.load(.acquire)) return;
+                    return err;
+                };
+                if (world.stop.load(.acquire)) {
+                    stream.close(i);
+                    return;
+                }
                 group.concurrent(i, one, .{ i, stream, world }) catch {
                     stream.close(i);
                     return error.ConcurrencyUnavailable;
@@ -1386,8 +1452,8 @@ test "a poll that expires without a link reports the observed link-down, not unk
     var group: Io.Group = .init;
     var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
     defer {
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
     }
 
     var buf: [4096]u8 = undefined;
@@ -1450,7 +1516,14 @@ test "a late link landing during the final poll look is seen inside the budget" 
         }
         fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
             while (true) {
-                const stream = try s.accept(i);
+                const stream = s.accept(i) catch |err| {
+                    if (world.stop.load(.acquire)) return;
+                    return err;
+                };
+                if (world.stop.load(.acquire)) {
+                    stream.close(i);
+                    return;
+                }
                 group.concurrent(i, one, .{ i, stream, world }) catch {
                     stream.close(i);
                     return error.ConcurrencyUnavailable;
@@ -1468,16 +1541,16 @@ test "a late link landing during the final poll look is seen inside the budget" 
     var group: Io.Group = .init;
     var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
     defer {
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
     }
 
     var buf: [4096]u8 = undefined;
     var bluez: Bluez = .{ .io = io, .address = speaker, .buf = &buf, .bus = path, .connect_timeout_s = 2 };
     var loop: Loop = .{ .b = &bluez };
     reconcile.run(&loop);
-    served.cancel(io) catch {};
-    group.cancel(io);
+    stopBus(io, &w, path, &served);
+    group.await(io) catch {};
     try std.testing.expect(w.first_connect_at != null);
     try std.testing.expect(loop.reported_at != null);
     const elapsed_ms: i96 = @divTrunc(w.first_connect_at.?.durationTo(loop.reported_at.?).raw.nanoseconds, std.time.ns_per_ms);
@@ -1506,7 +1579,14 @@ test "a first poll look cut by the deadline reports the observed link-down, not 
         }
         fn forever(i: Io, s: *Io.net.Server, world: *World, group: *Io.Group) !void {
             while (true) {
-                const stream = try s.accept(i);
+                const stream = s.accept(i) catch |err| {
+                    if (world.stop.load(.acquire)) return;
+                    return err;
+                };
+                if (world.stop.load(.acquire)) {
+                    stream.close(i);
+                    return;
+                }
                 group.concurrent(i, one, .{ i, stream, world }) catch {
                     stream.close(i);
                     return error.ConcurrencyUnavailable;
@@ -1525,8 +1605,8 @@ test "a first poll look cut by the deadline reports the observed link-down, not 
     var group: Io.Group = .init;
     var served = try io.concurrent(S.forever, .{ io, &server, &w, &group });
     defer {
-        served.cancel(io) catch {};
-        group.cancel(io);
+        stopBus(io, &w, path, &served);
+        group.await(io) catch {};
     }
 
     var buf: [4096]u8 = undefined;
@@ -1537,8 +1617,8 @@ test "a first poll look cut by the deadline reports the observed link-down, not 
     const started = Io.Clock.Timestamp.now(io, .awake);
     const status = reconcile.pass(&bluez, true);
     const elapsed_ms: i96 = @divTrunc(started.durationTo(Io.Clock.Timestamp.now(io, .awake)).raw.nanoseconds, std.time.ns_per_ms);
-    served.cancel(io) catch {};
-    group.cancel(io);
+    stopBus(io, &w, path, &served);
+    group.await(io) catch {};
     try std.testing.expectEqual(reconcile.Status.unreachable_, status);
     try std.testing.expect(!w.link and !w.audio);
     try std.testing.expectEqual(3, w.connects);
