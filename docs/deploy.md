@@ -537,10 +537,11 @@ Windows box. That machine never pairs with the
 speaker and needs no Bluetooth setup; it sends raw s16le, 48000 Hz, stereo UDP to the hub's
 numeric LAN address on port 47990.
 
-The readiness probe and the receiver bound each wait with a concurrent blocking receive that is
-canceled at the deadline, because Zig 0.17.1's Windows I/O backend does not support a timed UDP
-receive (`error.ConcurrencyUnavailable`). The cross-build is checked; running the sender on
-Windows is not.
+The readiness probe and the receiver bound each wait with a kernel-timed receive on the hub
+(POSIX poll), so the deadline is a hard bound and no blocked task is canceled. On Windows, whose
+Zig 0.17.1 I/O backend has no timed UDP receive (`error.ConcurrencyUnavailable`), each wait runs
+a concurrent blocking receive that is canceled at the deadline instead. The cross-build is
+checked; running the sender on Windows is not.
 
 From a `cmd.exe` window (not Windows PowerShell 5.1, whose native pipeline can corrupt binary
 data), play a file or capture through it:

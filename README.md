@@ -78,10 +78,10 @@ the 2026-12-21 codec finding above; switching the card to the HFP profile still 
 until the audio service relinks. **Milestone 2** is any
 Wi-Fi computer playing to the speaker without Bluetooth setup: row 4.1 already carries the UDP
 path; row 4.6 is `verified`:
-`netaudio.exe` cross-builds, and the readiness wait bounds each attempt by canceling a concurrent
-receive at the deadline instead of using a timed UDP receive (which Windows does not support), so
-the documented Windows send command can stream; playing from a real Windows PC remains an owner
-exercise (row 4.7).
+`netaudio.exe` cross-builds, and the readiness wait bounds each attempt with a kernel-timed
+receive on POSIX (the hub), or a concurrent receive canceled at the deadline on Windows, whose
+Zig 0.17.1 I/O backend has no timed UDP receive; so the documented Windows send command can
+stream. Playing from a real Windows PC remains an owner exercise (row 4.7).
 
 When the speaker sink is lost or the sink-input vanishes, the bridge restarts the playback
 pipeline: it stops both `netaudio receive` and `pw-play`, escalates to SIGKILL after one second

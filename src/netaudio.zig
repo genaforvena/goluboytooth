@@ -775,11 +775,19 @@ pub const probe_retry_ms = 200;
 
 pub const ReadyState = enum { ready, not_ready, timeout };
 
-/// Wait for one datagram until the awake-clock deadline. The blocking socket receive runs on a
-/// concurrent task and is canceled at the deadline, so no timed `net_receive` is required (the
-/// Zig 0.17.1 Windows backend does not support it). Returns null when the deadline passes.
+/// Wait for one datagram until the awake-clock deadline. On POSIX the timed socket receive polls
+/// the socket with a kernel timeout, so nothing is canceled and the deadline is a hard bound;
+/// canceling a task blocked in a syscall on Io.Threaded can miss the signal and hang. On Windows
+/// Zig 0.17.1's backend has no timed UDP receive, so there the receive runs on a concurrent task
+/// and is canceled at the deadline. Returns null when the deadline passes.
 pub fn receiveBefore(io: Io, socket: *const Io.net.Socket, buf: []u8, deadline_ns: i96) !?Io.net.IncomingMessage {
     if (Io.Clock.awake.now(io).nanoseconds >= deadline_ns) return null;
+    if (builtin.os.tag != .windows) {
+        return socket.receiveTimeout(io, buf, .{ .deadline = .{ .raw = .fromNanoseconds(deadline_ns), .clock = .awake } }) catch |err| switch (err) {
+            error.Timeout => null,
+            else => return err,
+        };
+    }
     const Shared = struct {
         done: Io.Event = .unset,
         result: Io.net.Socket.ReceiveError!Io.net.IncomingMessage = undefined,
@@ -860,10 +868,24 @@ pub const UdpServer = struct {
     /// sender process as restarted if the next datagram starts again at seq 0, even before
     /// the previous clip has had time to start playing.
     restart_gap_ms: u32 = 20,
+    /// Set by requestStop; serve returns at its next loop boundary or wake datagram.
+    stop_requested: std.atomic.Value(bool) = std.atomic.Value(bool).init(false),
 
     pub fn bind(io: Io, addr: Io.net.IpAddress, out: *Io.Writer, link_ctx: *anyopaque, speaker_up: *const fn (ctx: *anyopaque) bool) !UdpServer {
         const socket = try Io.net.IpAddress.bind(&addr, io, .{ .mode = .dgram });
         return .{ .io = io, .socket = socket, .out = out, .link_ctx = link_ctx, .speaker_up = speaker_up };
+    }
+
+    /// Stop the serve task deterministically: set the flag and send one wake datagram to the
+    /// socket, so a receive waiting in its poll returns at once. Callers then await the serve
+    /// future instead of cancelling a task blocked in a syscall, whose wake signal Io.Threaded
+    /// can miss.
+    pub fn requestStop(s: *UdpServer, io: Io) void {
+        if (s.stop_requested.swap(true, .acq_rel)) return;
+        const addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
+        const sender = Io.net.IpAddress.bind(&addr, io, .{ .mode = .dgram }) catch return;
+        defer sender.close(io);
+        sender.send(io, &s.socket.address, "x") catch {};
     }
 
     pub fn serve(s: *UdpServer, bridge: *Bridge) !void {
@@ -883,11 +905,13 @@ pub const UdpServer = struct {
         // must not burn sequence numbers on speculative silence and drop its next datagram.
         var started = false;
         while (true) {
+            if (s.stop_requested.load(.acquire)) return;
             const started_ns = Io.Clock.awake.now(s.io).nanoseconds;
             const rx_deadline_ns = started_ns + period_ns;
             while (true) {
                 const maybe_msg = try receiveBefore(s.io, &s.socket, &wire, rx_deadline_ns);
                 const msg = maybe_msg orelse break;
+                if (s.stop_requested.load(.acquire)) return;
                 if (msg.flags.trunc or msg.data.len > max_datagram) {
                     bridge.stats.ignored += 1;
                     continue;
@@ -933,6 +957,13 @@ pub const UdpServer = struct {
         }
     }
 };
+
+/// Stop a test's UDP server task deterministically and wait for it to finish. Never cancels a
+/// task blocked in a socket receive or sleep.
+fn stopServer(io: Io, server: *UdpServer, served: anytype) void {
+    server.requestStop(io);
+    _ = served.await(io) catch {};
+}
 
 /// Default UDP port the hub listens on for network players.
 pub const default_port: u16 = 47990;
@@ -1670,7 +1701,7 @@ test "real UDP loopback: datagrams arrive, gap holds audio, output resumes in or
         }
     };
     var served = try io.concurrent(S.run, .{ io, &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2010,7 +2041,7 @@ test "oversized UDP datagram is rejected, emits nothing and does not advance seq
         }
     };
     var served = try io.concurrent(S.run, .{ io, &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2027,7 +2058,7 @@ test "oversized UDP datagram is rejected, emits nothing and does not advance seq
     var wire: [max_datagram]u8 = undefined;
     try sender.send(io, &addr, datagram(&wire, 0, 480, 0));
     try io.sleep(.fromMilliseconds(150), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
 
     try std.testing.expectEqual(@as(u64, 1), bridge.stats.ignored);
@@ -2064,7 +2095,7 @@ test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2075,7 +2106,7 @@ test "prebuffer: exact 3840-byte 1x clip reaches output with no loss" {
     var reader: Io.Reader = .fixed(&audio);
     try sendStream(io, &sender, &addr, &reader);
     try io.sleep(.fromMilliseconds(300), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     var count: usize = 0;
@@ -2108,7 +2139,7 @@ test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2121,7 +2152,7 @@ test "prebuffer: sender pause longer than idle flush keeps later datagrams" {
     try io.sleep(.fromMilliseconds(120), .awake);
     try sender.send(io, &addr, try Datagram.encode(&wire, 480, &payload));
     try io.sleep(.fromMilliseconds(300), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     var count: usize = 0;
@@ -2155,7 +2186,7 @@ test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datag
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2174,7 +2205,7 @@ test "prebuffer: mid-stream sender pause longer than prebuffer keeps later datag
         }
     }
     try io.sleep(.fromMilliseconds(300), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     var count: usize = 0;
@@ -2208,7 +2239,7 @@ test "prebuffer: two sequential restarted sender clips both play" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2223,7 +2254,7 @@ test "prebuffer: two sequential restarted sender clips both play" {
     var reader_b: Io.Reader = .fixed(&clip_b);
     try sendStream(io, &sender, &addr, &reader_b);
     try io.sleep(.fromMilliseconds(300), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     var a_count: usize = 0;
@@ -2261,7 +2292,7 @@ test "prebuffer: restarted sender within idle flush keeps both clips" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2277,7 +2308,7 @@ test "prebuffer: restarted sender within idle flush keeps both clips" {
     var reader_b: Io.Reader = .fixed(&clip_b);
     try sendStream(io, &sender, &addr, &reader_b);
     try io.sleep(.fromMilliseconds(300), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     var a_count: usize = 0;
@@ -2315,7 +2346,7 @@ test "prebuffer: a 1x live stream loses no frames" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2333,7 +2364,7 @@ test "prebuffer: a 1x live stream loses no frames" {
     var reader: Io.Reader = .fixed(&audio);
     try sendStream(io, &sender, &addr, &reader);
     try io.sleep(.fromMilliseconds(500), .awake);
-    served.cancel(io) catch {};
+    stopServer(io, &server, &served);
     try sink.flush();
     const heard = sink_buf[0..sink.buffered().len];
     const heard_frames = heard.len / (channels * 2);
@@ -2409,7 +2440,7 @@ test "sender readiness probe succeeds on a healthy route" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2441,7 +2472,7 @@ test "sender readiness probe reports a route that is not ready" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
@@ -2491,7 +2522,7 @@ test "sender command streams on a healthy route and exits zero" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const audio = [_]u8{ 0, 0, 0, 0 };
     var reader: Io.Reader = .fixed(&audio);
@@ -2537,7 +2568,7 @@ test "sender command reports a not-ready route with one line" {
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     var reader: Io.Reader = .fixed("");
     var err_buf: [256]u8 = undefined;
@@ -2603,7 +2634,7 @@ test "sender command rejects input that is not whole stereo frames with one line
         }
     };
     var served = try io.concurrent(S.run, .{ &server, &bridge });
-    defer served.cancel(io) catch {};
+    defer stopServer(io, &server, &served);
 
     const audio = [_]u8{ 0, 0, 0 };
     var reader: Io.Reader = .fixed(&audio);
@@ -2650,6 +2681,15 @@ test "bounded receive times out on silence and receives a datagram" {
     const elapsed = Io.Clock.awake.now(io).nanoseconds - start;
     try std.testing.expect(elapsed >= 25 * std.time.ns_per_ms);
     try std.testing.expect(elapsed <= 1000 * std.time.ns_per_ms);
+
+    // Repeated deadlines each finish promptly: the wait must not cancel a blocked receive task
+    // (on POSIX it poll-times out, a hard bound).
+    for (0..10) |_| {
+        const slice_start = Io.Clock.awake.now(io).nanoseconds;
+        const slice_deadline = slice_start + 4 * std.time.ns_per_ms;
+        try std.testing.expect((try receiveBefore(io, &receiver, &buf, slice_deadline)) == null);
+        try std.testing.expect(Io.Clock.awake.now(io).nanoseconds - slice_start <= 150 * std.time.ns_per_ms);
+    }
 
     const sender_addr: Io.net.IpAddress = .{ .ip4 = .loopback(0) };
     const sender = try sender_addr.bind(io, .{ .mode = .dgram });
