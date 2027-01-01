@@ -568,6 +568,10 @@ manage_capture() {
         cap_started=0
         cap_just_started=0
         cap_src_id=""
+        # A waiter reaped here ended a capture session (for example the listener closed
+        # after the bridge selected the capture profile but before recording started), so
+        # allow one fresh playback restore even if an earlier success is still bounded.
+        a2dp_restore_done=0
         rm -f "$capexit" "$caperr" "$capgo" "$caplevel" 2>/dev/null || true
       fi
     fi
@@ -640,6 +644,9 @@ manage_capture() {
     elif [ "$cur_profile" = "$capture_profile" ]; then
       switched_profile=1
       blind_capture_profile_attempts=0
+      # The card is on the capture profile for an active listener: when this session ends,
+      # restore playback even if a previous restore's claimed success is still bounded.
+      a2dp_restore_done=0
     else
       need_profile=1
     fi
@@ -649,6 +656,7 @@ manage_capture() {
         return 0
       fi
       switched_profile=1
+      a2dp_restore_done=0
       echo "audio: capture profile $capture_profile selected"
     fi
     line=$(capture_source)

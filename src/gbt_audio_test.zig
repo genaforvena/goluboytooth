@@ -323,6 +323,7 @@ const Options = struct {
     listener: bool = false,
     listener_reattach: bool = false,
     early_close: bool = false,
+    restore_then_early_close: bool = false,
     crash_restart: bool = false,
     capture_fail: bool = false,
     no_source: bool = false,
@@ -421,7 +422,7 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
     if (opts.volume_text) |text| {
         try tmp.dir.writeFile(io, .{ .sub_path = "volume", .data = text });
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = if (opts.hfp_only or opts.a2dp_lie_keep_capture) "headset-head-unit-cvsd\n" else "a2dp-sink\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "profile", .data = if (opts.hfp_only or opts.a2dp_lie_keep_capture or opts.restore_then_early_close) "headset-head-unit-cvsd\n" else "a2dp-sink\n" });
     const moved = try std.fmt.allocPrint(arena, "{s}/moved", .{root});
     const ticks = try std.fmt.allocPrint(arena, "{s}/ticks", .{root});
     const tick_file = try std.fmt.allocPrint(arena, "{s}/tick", .{root});
@@ -607,6 +608,22 @@ fn runBridge(arena: std.mem.Allocator, opts: Options) !Fixture {
             },
             .environ_map = &env,
             .timeout = .{ .duration = .{ .raw = .fromSeconds(30), .clock = .awake } },
+        })
+    else if (opts.restore_then_early_close)
+        try std.process.run(arena, io, .{
+            .argv = &.{
+                "/bin/sh", "-c",
+                \\( while [ ! -p "$GBT_CAPTURE_FIFO" ]; do /bin/sleep 0.01; done
+                \\i=0
+                \\while [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != a2dp-sink ] && [ "$i" -lt 100 ]; do /bin/sleep 0.05; i=$((i+1)); done
+                \\exec 3< "$GBT_CAPTURE_FIFO"
+                \\i=0
+                \\while [ "$(cat "$FAKE_PROFILE_FILE" 2>/dev/null)" != headset-head-unit-cvsd ] && [ "$i" -lt 100 ]; do /bin/sleep 0.05; i=$((i+1)); done
+                \\exec 3<&-
+                \\) & r=$!; /bin/sh packaging/gbt-audio.sh; rc=$?; wait $r; exit $rc
+            },
+            .environ_map = &env,
+            .timeout = .{ .duration = .{ .raw = .fromSeconds(15), .clock = .awake } },
         })
     else if (opts.early_close)
         try std.process.run(arena, io, .{
@@ -1407,6 +1424,27 @@ test "capture listener closing before pw-record starts restores playback and nev
     try std.testing.expect(!st.capture_flowing);
     try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
     try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+}
+
+test "capture listener closing before recording starts restores playback after an earlier restore" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    // The card starts on capture (left by kill -9); the bridge restores a2dp-sink at startup,
+    // then a listener attaches long enough for the bridge to select capture, then closes before
+    // recording starts. The startup restore's bound must not strand the card on capture.
+    const f = try runBridge(arena, .{
+        .restore_then_early_close = true,
+        .no_source = true,
+        .link_word = "connected\n",
+        .stop_after_ticks = 10,
+    });
+    const st = try parseStream(arena, f.stream);
+    try std.testing.expect(!st.capture_flowing);
+    try std.testing.expectEqual(@as(?[]const u8, null), st.capture_error);
+    try std.testing.expectEqualStrings("a2dp-sink\n", f.profile);
+    try std.testing.expectEqual(@as(usize, 2), std.mem.count(u8, f.log, "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF a2dp-sink"));
 }
 
 test "kill -9 during capture then restart reaps the orphan and restores playback" {
