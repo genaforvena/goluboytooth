@@ -152,7 +152,8 @@ restore failed; retrying` every second or so since 04:27:34Z (3099 lines by 05:2
 restoring playback profile` every 11 minutes or so (04:38:35Z through 06:07:14Z) with no
 profile switch, because the installed bridge predates the fixes. The installed bridge
 (`~/.local/bin/gbt-audio`, Dec 31 16:50) is older than `packaging/gbt-audio.sh` (latest
-ad545d7 at 06:14:58Z plus the restore-bound clear at capture-session start), whose restore is
+d6395ec at 06:35:07Z: ad545d7's bounded restore plus clearing the bound at capture-session
+start and early-close reap), whose restore is
 bounded when `a2dp-sink` is unavailable or a lying `pactl` accepts it; the fixed script starts only
 after `tools/install-hub.sh` and a `goluboytooth-audio.service` restart (see
 [Deploying](docs/deploy.md#hub-mesh-home)). A capture listener was attached 05:34Z–05:45:05Z
