@@ -40,6 +40,15 @@ Windows, playing to the speaker without Bluetooth setup (rows 4.1, 4.6 and 4.7).
 | 8.3 | The Mac mic is an endpoint: a recorder for macOS 10.13 sends it to the hub over SSH and stops by itself when the connection or either end dies, never leaving the mic open (tests with a fake SSH and recorder; building it on the Mac and hearing real audio is row 8.5) | verified |
 | 8.4 | From the Mac, `gbt rec bose mac` leaves both files in the current folder, starting within 0.5 s of each other; one documented command installs the launcher and recorder on the Mac | verified |
 | 8.5 | Owner on the Mac: install, record both mics, play both files back | owner |
+| 9.1 | `gbt ls` lists each configured endpoint as present, missing or unknown with a reason; an unreadable probe is never "present" (fake devices) | todo |
+| 9.2 | Any number of mics from the site file, including a local sound card on the hub, record at the same time; `gbt rec` with no name records every present one; adding one is a site-file entry only | todo |
+| 9.3 | `gbt rec` writes a take file with each audio file's endpoint and start time, never overwrites an earlier file, and a mic that vanishes and returns starts a new file while the others keep recording; `kill -9` of the command or hub closes every mic nobody else is using and leaves playable files | todo |
+| 9.4 | A remote mic closes by itself when the network drops without closing the connection | todo |
+| 9.5 | `gbt align TAKE` writes aligned copies that correct offset and drift on generated recordings, leaves raw files unchanged, and writes nothing with a non-zero exit when there is no reliable match | todo |
+| 9.6 | Owner: record singing and guitar on two mics, align, and hear that they line up | owner |
+| 9.7 | Trial: can each home phone stream its mic to the hub, and stop by itself? The answer and its evidence are written down; a working phone becomes an adapter, a failing one is recorded as such | todo |
+| 9.8 | `gbt play` sends stdin to the first working speaker in the site file's preference order, `--to` overrides, `--all` uses all present ones, and each use is named (fake devices) | todo |
+| 9.9 | A speaker vanishing during `play` moves playback to the next best and says so; none left exits non-zero | todo |
 
 ## Which test replays which row
 

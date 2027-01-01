@@ -5,10 +5,10 @@
 1. Nobody has to care what is connected to what.
 2. Crash-only: no behaviour relies on a particular connection staying alive. Every failure ends in
    the same recovery path, with no human.
-3. The house speaker belongs to Mishe: one reliable mouth and one reliable ear through this hub,
-   reachable by any Wi-Fi computer without pairing it.
-4. Nobody cares about routing or plugging audio in the house, Bluetooth or not: every mic and
-   speaker on a home machine is reachable by name (owner, 2026-12-31).
+3. The house's audio substrate: every mic and speaker on a home machine is reachable by name,
+   whether it is on Bluetooth, a cable or the network (owner, 2026-12-31 and 2027-01-01).
+4. Callers say what they want, not which device: "play this", "record what is there". A device name
+   is an optional override (owner, 2027-01-01).
 
 ## Milestones
 
@@ -25,8 +25,28 @@
    from a real Windows PC is row 4.7, owner; the UDP protocol is row 4.1).
 3. **House audio in and out, first slice: record** — from the Mac, `gbt rec bose mac` records both
    mics until Ctrl-C and leaves `bose.wav` and `mac.wav` in the current folder (rows 8.1–8.5).
+4. **Any number of mics** — `gbt ls` says what is present and `gbt rec` records all of it (rows
+   9.1–9.3).
+5. **Takes** — singing and guitar, one mic each, lined up without an editor (rows 9.4–9.6).
+6. **Phones as mics** — a short trial first; a failure blocks nothing else (row 9.7).
+7. **Speakers** — `gbt play` picks one, `--all` uses every one (rows 9.8–9.9).
+
+## The boundary
+
+gbt knows mics and speakers: which exist, which are present, playing, recording, multi-track takes
+and alignment. It does not decide when or why to record or speak, does not understand or produce
+speech, does not send or delete recordings and holds no privacy policy. Those belong to its callers
+(Mishe is one). A person with no caller program running can use all of it.
+
+Every function is a CLI command: text arguments and output, an exit status, audio through pipes and
+files. A voice interface is another caller that ends up running these commands.
+
+One always-on hub owns the devices and the commands are thin clients of it, so several callers can
+use one mic at once. Each device type is an adapter (Bluetooth, local sound card, Mac over SSH,
+phone) offering a mic, a speaker or both. Adding a device is a site-file entry, not a new command.
 
 ## House audio
+
 
 Endpoints are names (`bose`, `mac`) mapped to real devices in the site file; no address or host name
 goes into git. The site file's `endpoints` object maps each name to its source (`{"source":
@@ -37,14 +57,38 @@ file is playable even after `kill -9`; an unknown name, an absent path or a sour
 no non-zero samples is named on stderr and makes the command exit 1 after the other endpoints
 have recorded. The hub owns each shared mic once and hands a copy to everyone who asks, so a
 recording never takes Mishe's ear away: the existing capture FIFO stays and becomes one consumer
-among several. Recordings are for listening and transcribing: separate files, one per mic, starting
-within 0.5 s of each other. Sample alignment and mixing are out of scope, as are `play`, routing and
-live listening, which come later on the same names.
+among several. Raw recordings are separate files, one per mic, starting
+within 0.5 s of each other. Mixing and live listening are out of scope.
 
 A recording is crash-only like the rest. A mic is open only while somebody is asking for it: when
 the client, the hub or the connection dies, the recorder on every machine stops by itself, and the
 files written so far are playable. A missing or silent endpoint is reported by name and the others
 carry on; silence is never reported as a good recording.
+
+### Next: several mics, takes, speakers (rows 9.x, not built yet)
+
+Several inputs and several outputs run at the same time. `gbt ls` lists every configured endpoint as
+present, missing or unknown, with the reason. `gbt rec` with no name records every present mic. Each
+recording also writes a take file giving every audio file's endpoint and start time, and never
+overwrites an earlier file. A mic that vanishes does not disturb the others; if it returns it starts
+a new file with its own start time.
+
+`gbt align TAKE` writes aligned copies: it finds the offset and clock drift between files from a clap
+or from sound both mics picked up, and pads gaps there. Raw files are never rewritten. Without a
+reliable match it says so and writes no aligned copy.
+
+`gbt play` reads audio on stdin and sends it to one speaker: the first working one in the preference
+order in the site file. `--to NAME` overrides, `--all` uses every present speaker. Every command says
+which devices it used. If the speaker vanishes, `play` carries on with the next best and says so; with
+none left it exits non-zero.
+
+When the hub dies, commands exit non-zero and remote recorders stop by themselves; a remote mic needs
+a heartbeat or timeout so a silently dropped network cannot leave it open. The hub restarts knowing
+nothing and observes. No half-finished take is resumed.
+
+Tests use fake devices, including `kill -9` of a command and of the hub, and generated recordings with
+a known offset and drift for `align`. Whether real sound is usable and a real mix lines up by ear is
+the owner's check.
 
 The Bose mic is phone quality (HFP), and opening it lowers the speaker's playback quality until the
 last listener closes.
